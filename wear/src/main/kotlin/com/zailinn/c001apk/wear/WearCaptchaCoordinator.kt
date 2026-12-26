@@ -17,6 +17,9 @@ class WearCaptchaCoordinator {
         val challenge: CaptchaChallenge,
         private val deferred: CompletableDeferred<String?>,
     ) {
+        val isCompleted: Boolean
+            get() = deferred.isCompleted
+
         fun acceptValidate(validate: String?): Boolean {
             val proof = challenge.proof(validate) ?: return false
             return deferred.complete(proof)

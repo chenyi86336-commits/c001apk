@@ -4,8 +4,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val wearVersionName = "1.0.0"
-val wearVersionCode = 2026122601
+val wearVersionName = "1.0.1"
+val wearVersionCode = 2026122602
 
 android {
     namespace = "com.zailinn.c001apk.wear"
@@ -63,7 +63,6 @@ kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         optIn.addAll(
-            "androidx.wear.compose.material3.ExperimentalWearMaterial3Api",
             "androidx.wear.compose.foundation.ExperimentalWearFoundationApi",
             "androidx.compose.foundation.ExperimentalFoundationApi",
             "androidx.compose.foundation.layout.ExperimentalLayoutApi",

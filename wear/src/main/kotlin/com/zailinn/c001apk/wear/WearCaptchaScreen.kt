@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,11 +46,14 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
 
 /** Lazily initialized GeckoRuntime singleton (zero RAM/startup overhead until captcha is needed). */
 private object WearGeckoRuntime {
@@ -75,6 +79,10 @@ private fun handleCaptchaReturn(
     if (uri.scheme != "c001apk-wear" || uri.host != "captcha") return false
     val challengeId = uri.getQueryParameter("cid")
     val validate = uri.getQueryParameter("validate")
+    if (pending.isCompleted) {
+        onStatus("done", "验证通过，正在返回…")
+        return true
+    }
     val accepted = challengeId == pending.challenge.captchaId && pending.acceptValidate(validate)
     if (accepted) {
         onStatus("done", "验证通过，正在返回…")
@@ -86,8 +94,8 @@ private fun handleCaptchaReturn(
 
 /**
  * Full-bleed GeckoView CAPTCHA overlay tailored for round Wear OS displays.
- * Unlike the old layout (which squeezed GeckoView between big headers and two tall buttons),
- * the browser occupies 100% of the screen while tiny floating icon pills sit along the top/bottom curve.
+ * Fixes the Firefox/GeckoView XrayWrapper bug by using page_captcha.js in the page world
+ * and receives proofs over both official WebExtension MessageDelegate and URL-scheme fallback.
  */
 @Composable
 fun WearCaptchaOverlay(
@@ -120,17 +128,64 @@ fun WearCaptchaOverlay(
         }
         val attempt = retry
         statusState = "loading"
-        statusText = "正在加载易盾组件…"
+        statusText = "正在安装验证码扩展…"
         try {
             runtime.webExtensionController
                 .ensureBuiltIn(CAPTCHA_EXTENSION_URI, CAPTCHA_EXTENSION_ID)
                 .accept(
-                    { _ ->
+                    { extension ->
                         mainHandler.post {
                             if (retry != attempt) return@post
+                            if (extension == null) {
+                                statusState = "error"
+                                statusText = "验证码扩展为空，请重试"
+                                return@post
+                            }
                             runCatching {
                                 val created = GeckoSession()
                                 created.settings.allowJavascript = true
+                                // Critical: GeckoView tracking protection can block Yidun scripts.
+                                created.settings.useTrackingProtection = false
+                                created.settings.userAgentMode = GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                                created.settings.viewportMode = GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+
+                                val messageDelegate = object : WebExtension.MessageDelegate {
+                                    override fun onMessage(
+                                        nativeApp: String,
+                                        message: Any,
+                                        sender: WebExtension.MessageSender,
+                                    ): GeckoResult<Any>? {
+                                        val obj = message as? JSONObject ?: return null
+                                        val type = obj.optString("type")
+                                        mainHandler.post {
+                                            if (retry != attempt) return@post
+                                            when (type) {
+                                                "status" -> {
+                                                    val st = obj.optString("state", "loading")
+                                                    val msg = obj.optString("msg", "")
+                                                    if (msg.isNotBlank()) {
+                                                        statusState = st
+                                                        statusText = msg
+                                                    }
+                                                }
+                                                "verified" -> {
+                                                    val cid = obj.optString("cid")
+                                                    val validate = obj.optString("validate")
+                                                    val ok = cid == challengeId && pending.acceptValidate(validate)
+                                                    if (ok) {
+                                                        statusState = "done"
+                                                        statusText = "验证通过，正在返回…"
+                                                    } else {
+                                                        statusState = "error"
+                                                        statusText = "验证结果无效，请重试"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        return null
+                                    }
+                                }
+
                                 created.navigationDelegate = object : GeckoSession.NavigationDelegate {
                                     override fun onLoadRequest(
                                         s: GeckoSession,
@@ -175,6 +230,9 @@ fun WearCaptchaOverlay(
                                     }
                                 }
                                 created.open(runtime)
+                                // Register native messaging delegate BEFORE loading the page.
+                                created.webExtensionController.setMessageDelegate(extension, messageDelegate, "browser")
+                                statusText = "正在打开酷安验证页…"
                                 val target = "$CAPTCHA_ORIGIN_URL?c001apk_wear_captcha=${Uri.encode(challengeId)}&c001apk_wear_mode=$mode"
                                 created.loadUri(target)
                                 session = created
@@ -219,22 +277,29 @@ fun WearCaptchaOverlay(
                         coverUntilFirstPaint(android.graphics.Color.BLACK)
                     }
                 },
+                update = { view ->
+                    if (view.session !== activeSession) {
+                        view.setSession(activeSession)
+                    }
+                },
                 onRelease = { view -> runCatching { view.releaseSession() } },
             )
         }
 
-        // Loading / error overlay only when GeckoView is not yet showing the puzzle.
+        // Keep status pill visible whenever loading/warn/error/done; hide only once puzzle is ready.
         AnimatedVisibility(
-            visible = activeSession == null || statusState == "error" || statusState == "done",
+            visible = activeSession == null || statusState != "ready",
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .align(if (statusState == "warn") Alignment.BottomCenter else Alignment.Center)
+                .padding(bottom = if (statusState == "warn") 48.dp else 0.dp),
         ) {
             Box(
                 modifier = Modifier
                     .padding(horizontal = 24.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xDD141816))
+                    .background(Color(0xE0141816))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -248,9 +313,13 @@ fun WearCaptchaOverlay(
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (statusState == "error") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        color = when (statusState) {
+                            "error" -> MaterialTheme.colorScheme.error
+                            "warn" -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -284,7 +353,7 @@ fun WearCaptchaOverlay(
             )
         }
 
-        // Minimal bottom-curve floating refresh icon button (keeps center completely clear).
+        // Minimal bottom-curve floating refresh icon button.
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -305,7 +374,7 @@ fun WearCaptchaOverlay(
 
 @Composable
 private fun CaptchaIconCircle(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
     tint: Color,
     container: Color,
@@ -326,7 +395,7 @@ private fun CaptchaIconCircle(
 @Composable
 private fun CaptchaPillButton(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     onClick: () -> Unit,
 ) {
     Row(

@@ -27,6 +27,15 @@ fun WearApp(container: WearContainer) {
     val currentRoute = currentEntry?.destination?.route.orEmpty()
     val hideTimeText = pendingCaptcha != null || currentRoute.startsWith("gallery/")
 
+    fun openLink(url: String, title: String? = null) {
+        val route = resolveCoolapkLink(url, title)
+        if (route != null) {
+            navController.navigate(route)
+        } else {
+            container.toast("暂不支持在手表内打开此链接")
+        }
+    }
+
     WearC001apkTheme(settings = settings) {
         Box(
             modifier = Modifier
@@ -49,6 +58,7 @@ fun WearApp(container: WearContainer) {
                             onOpenUser = { uid -> navController.navigate(WearRoutes.user(uid)) },
                             onOpenTopic = { tag, id -> navController.navigate(WearRoutes.topic(tag, id)) },
                             onOpenApp = { id -> navController.navigate(WearRoutes.app(id)) },
+                            onOpenLink = ::openLink,
                             onOpenImage = { urls, index ->
                                 val key = WearNavCache.putGallery(urls)
                                 navController.navigate(WearRoutes.gallery(key, index))
@@ -72,8 +82,10 @@ fun WearApp(container: WearContainer) {
                             container = container,
                             feedId = id,
                             scrollToReplies = toReplies,
+                            onOpenFeed = { fid, r -> navController.navigate(WearRoutes.feed(fid, r)) },
                             onOpenUser = { uid -> navController.navigate(WearRoutes.user(uid)) },
                             onOpenTopic = { tag, tid -> navController.navigate(WearRoutes.topic(tag, tid)) },
+                            onOpenLink = ::openLink,
                             onOpenImage = { urls, index ->
                                 val key = WearNavCache.putGallery(urls)
                                 navController.navigate(WearRoutes.gallery(key, index))
@@ -88,6 +100,7 @@ fun WearApp(container: WearContainer) {
                             onOpenCollections = { fid ->
                                 navController.navigate("${WearRoutes.COLLECTIONS}?feedId=${Uri.encode(fid)}")
                             },
+                            onDeleted = { navController.popBackStack() },
                         )
                     }
 
@@ -127,6 +140,7 @@ fun WearApp(container: WearContainer) {
                             container = container,
                             uid = uid,
                             onOpenFeed = { id, r -> navController.navigate(WearRoutes.feed(id, r)) },
+                            onOpenUserList = { type, u, title -> navController.navigate(WearRoutes.userList(type, uid = u, title = title)) },
                             onOpenImage = { urls, index ->
                                 val gKey = WearNavCache.putGallery(urls)
                                 navController.navigate(WearRoutes.gallery(gKey, index))
@@ -163,6 +177,56 @@ fun WearApp(container: WearContainer) {
                         WearAppDetailScreen(container, Uri.decode(entry.arguments?.getString("id").orEmpty()))
                     }
 
+                    composable(
+                        route = "datalist?url={url}&title={title}",
+                        arguments = listOf(
+                            navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                            navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                        ),
+                    ) { entry ->
+                        WearDataListScreen(
+                            container = container,
+                            url = Uri.decode(entry.arguments?.getString("url").orEmpty()),
+                            title = Uri.decode(entry.arguments?.getString("title").orEmpty()),
+                            onOpenFeed = { id, r -> navController.navigate(WearRoutes.feed(id, r)) },
+                            onOpenUser = { uid -> navController.navigate(WearRoutes.user(uid)) },
+                            onOpenTopic = { tag, tid -> navController.navigate(WearRoutes.topic(tag, tid)) },
+                            onOpenApp = { aid -> navController.navigate(WearRoutes.app(aid)) },
+                            onOpenLink = ::openLink,
+                            onOpenImage = { urls, index ->
+                                val gKey = WearNavCache.putGallery(urls)
+                                navController.navigate(WearRoutes.gallery(gKey, index))
+                            },
+                        )
+                    }
+
+                    composable(
+                        route = "userlist/{type}?uid={uid}&id={id}&title={title}",
+                        arguments = listOf(
+                            navArgument("type") { type = NavType.StringType },
+                            navArgument("uid") { type = NavType.StringType; defaultValue = "" },
+                            navArgument("id") { type = NavType.StringType; defaultValue = "" },
+                            navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                        ),
+                    ) { entry ->
+                        WearUserListScreen(
+                            container = container,
+                            type = Uri.decode(entry.arguments?.getString("type").orEmpty()),
+                            uid = Uri.decode(entry.arguments?.getString("uid").orEmpty()).ifBlank { null },
+                            id = Uri.decode(entry.arguments?.getString("id").orEmpty()).ifBlank { null },
+                            title = Uri.decode(entry.arguments?.getString("title").orEmpty()),
+                            onOpenFeed = { id, r -> navController.navigate(WearRoutes.feed(id, r)) },
+                            onOpenUser = { uid -> navController.navigate(WearRoutes.user(uid)) },
+                            onOpenTopic = { tag, tid -> navController.navigate(WearRoutes.topic(tag, tid)) },
+                            onOpenApp = { aid -> navController.navigate(WearRoutes.app(aid)) },
+                            onOpenLink = ::openLink,
+                            onOpenImage = { urls, index ->
+                                val gKey = WearNavCache.putGallery(urls)
+                                navController.navigate(WearRoutes.gallery(gKey, index))
+                            },
+                        )
+                    }
+
                     composable(WearRoutes.SEARCH) {
                         WearSearchScreen(container) { keyword ->
                             navController.navigate(WearRoutes.searchResult(keyword))
@@ -181,6 +245,7 @@ fun WearApp(container: WearContainer) {
                             onOpenUser = { uid -> navController.navigate(WearRoutes.user(uid)) },
                             onOpenTopic = { tag, tid -> navController.navigate(WearRoutes.topic(tag, tid)) },
                             onOpenApp = { aid -> navController.navigate(WearRoutes.app(aid)) },
+                            onOpenLink = ::openLink,
                             onOpenImage = { urls, index ->
                                 val gKey = WearNavCache.putGallery(urls)
                                 navController.navigate(WearRoutes.gallery(gKey, index))
@@ -211,6 +276,7 @@ fun WearApp(container: WearContainer) {
                             onOpenLogin = { navController.navigate(WearRoutes.LOGIN) },
                             onOpenAccounts = { navController.navigate(WearRoutes.ACCOUNTS) },
                             onOpenUser = { uid -> navController.navigate(WearRoutes.user(uid)) },
+                            onOpenUserList = { type, u, title -> navController.navigate(WearRoutes.userList(type, uid = u, title = title)) },
                             onOpenNotifications = { type -> navController.navigate(WearRoutes.notifications(type)) },
                             onOpenLocalList = { kind -> navController.navigate(WearRoutes.localList(kind)) },
                             onOpenCollections = { navController.navigate(WearRoutes.COLLECTIONS) },
@@ -225,8 +291,8 @@ fun WearApp(container: WearContainer) {
                         WearNotificationsScreen(
                             container = container,
                             type = Uri.decode(entry.arguments?.getString("type").orEmpty()),
-                            onOpenFeed = { id, r -> navController.navigate(WearRoutes.feed(id, r)) },
                             onOpenUser = { uid -> navController.navigate(WearRoutes.user(uid)) },
+                            onOpenLink = ::openLink,
                             onOpenChat = { ukey, uid, name -> navController.navigate(WearRoutes.chat(ukey, uid, name)) },
                         )
                     }
@@ -273,7 +339,9 @@ fun WearApp(container: WearContainer) {
                         arguments = listOf(navArgument("feedId") { type = NavType.StringType; defaultValue = "" }),
                     ) { entry ->
                         val fid = Uri.decode(entry.arguments?.getString("feedId").orEmpty()).ifBlank { null }
-                        WearCollectionsScreen(container, fid)
+                        WearCollectionsScreen(container, fid) { cid, title ->
+                            navController.navigate(WearRoutes.userList("COLLECTION_ITEM", id = cid, title = title))
+                        }
                     }
 
                     composable(
@@ -301,14 +369,12 @@ fun WearApp(container: WearContainer) {
                         WearSettingsScreen(container) { navController.navigate(WearRoutes.deviceIdentity()) }
                     }
 
-                    composable(WearRoutes.deviceIdentity()) {
+                    composable(WearRoutes.DEVICE_IDENTITY) {
                         WearDeviceIdentityScreen(container)
                     }
                 }
             }
 
-            // Full-screen GeckoView CAPTCHA overlay lives ABOVE SwipeDismissableNavHost so
-            // horizontal puzzle drags can never accidentally trigger Wear OS swipe-to-dismiss.
             pendingCaptcha?.let { active ->
                 WearCaptchaOverlay(
                     pending = active,

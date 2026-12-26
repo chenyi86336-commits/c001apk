@@ -58,8 +58,8 @@ import com.zailinn.c001apk.core.model.Datum
 @Composable
 fun WearListScaffold(
     state: ScalingLazyListState = rememberScalingLazyListState(initialCenterItemIndex = 0),
-    topPadding: Dp = 28.dp,
-    bottomPadding: Dp = 38.dp,
+    topPadding: Dp = 36.dp,
+    bottomPadding: Dp = 42.dp,
     content: ScalingLazyListScope.() -> Unit,
 ) {
     val settings = LocalWearSettings.current
@@ -80,6 +80,25 @@ fun WearListScaffold(
             ),
             content = content,
         )
+    }
+}
+
+@Composable
+fun WearAutoLoadMore(
+    listState: ScalingLazyListState,
+    itemCount: Int,
+    canLoadMore: Boolean,
+    onLoadMore: () -> Unit,
+) {
+    androidx.compose.runtime.LaunchedEffect(listState, itemCount, canLoadMore) {
+        if (!canLoadMore || itemCount == 0) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= (info.totalItemsCount - 3).coerceAtLeast(0)
+        }.collect { shouldLoad ->
+            if (shouldLoad) onLoadMore()
+        }
     }
 }
 
@@ -394,6 +413,57 @@ fun WearFeedCard(
                             Text(badge, style = MaterialTheme.typography.labelSmall, color = Color.White)
                         }
                     }
+                }
+            }
+
+            if (!item.string("forwardSourceType").isNullOrEmpty()) {
+                val src = item.obj("forwardSourceFeed")
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = if (src == null) "原动态已被删除"
+                        else "@${src.username.orEmpty()}: ${wearPlainText(src.messageTitle ?: src.message.orEmpty())}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            val relations = listOfNotNull(item.targetRow) + item.relationRows
+            if (relations.isNotEmpty()) {
+                Text(
+                    text = relations.take(2).mapNotNull { it.title?.takeIf(String::isNotBlank) }.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            val hotReply = item.replyRows.firstOrNull()
+            if (hotReply != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .clickable(onClick = onOpenReplies)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = "${hotReply.displayName}: ${wearPlainText(hotReply.message.orEmpty())}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 

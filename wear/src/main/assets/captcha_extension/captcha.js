@@ -7,29 +7,29 @@
     const requestedMode = currentUrl.searchParams.get("c001apk_wear_mode");
     const mode = requestedMode === "float" || requestedMode === "popup" ? requestedMode : "embed";
 
-    // Stop the underlying homepage immediately so heavy assets/scripts do not race
-    // with document replacement or drain watch battery/memory.
-    try { window.stop(); } catch (_) {}
+    const sendToNative = (payload) => {
+      try {
+        if (typeof browser !== "undefined" && browser.runtime && typeof browser.runtime.sendNativeMessage === "function") {
+          browser.runtime.sendNativeMessage("browser", payload).catch(() => {});
+        }
+      } catch (_) {}
+    };
 
-    const report = (state, msg) => {
+    const setTitleStatus = (state, msg) => {
       try {
         document.title = "CW_STATE:" + state + ":" + msg;
       } catch (_) {}
-      const statusNode = document.getElementById("status");
-      if (statusNode) {
-        statusNode.textContent = msg;
-        statusNode.dataset.state = state;
-      }
     };
 
-    // Viewport width=320 lets GeckoView scale the standard Yidun widget smoothly onto
-    // a ~210-230dp round watch screen while keeping touch drag coordinates 1:1 accurate.
-    const page = `<!doctype html>
+    const pageScriptUrl = browser.runtime.getURL("page_captcha.js");
+
+    // Cleanly replace the loaded Coolapk homepage DOM while keeping the trusted HTTPS origin.
+    const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=320, initial-scale=1, minimum-scale=0.5, maximum-scale=2.5, user-scalable=yes">
-<title>CW_STATE:loading:正在加载验证组件…</title>
+<meta name="viewport" content="width=320, minimum-scale=0.4, maximum-scale=2.5, user-scalable=yes">
+<title>CW_STATE:loading:正在注入验证组件…</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -50,7 +50,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 58px 20px 68px;
+    padding: 46px 16px 46px;
     gap: 10px;
   }
   #status {
@@ -59,19 +59,19 @@
     line-height: 1.35;
     color: #9bb5a6;
     text-align: center;
-    max-width: 260px;
+    max-width: 268px;
   }
   #status[data-state="error"] { color: #ff8a8a; }
+  #status[data-state="warn"] { color: #ffd166; }
   #status[data-state="ready"] { display: none; }
   #captcha {
     width: 268px;
-    min-height: 150px;
+    min-height: 160px;
     display: flex;
     align-items: center;
     justify-content: center;
     overflow: visible;
   }
-  /* Keep Yidun popups/tooltips inside the centered safe area of a round watch face. */
   .yidun_popup, .yidun--light, .yidun--dark, .yidun {
     max-width: 268px !important;
     margin: 0 auto !important;
@@ -83,8 +83,8 @@
     min-height: 44px;
     padding: 10px 22px;
     border-radius: 999px;
-    background: #3dd68c;
-    color: #032616;
+    background: #4be396;
+    color: #002112;
     font-size: 14px;
     font-weight: 700;
     text-decoration: none;
@@ -101,84 +101,46 @@
 </html>`;
 
     document.open();
-    document.write(page);
+    document.write(html);
     document.close();
 
-    const returnNode = document.getElementById("return");
-    const timeout = window.setTimeout(
-      () => report("error", "组件加载超时，请点底部刷新"),
-      30000,
-    );
+    // Listen AFTER document.close() so document.open() cannot clear window listeners.
+    // Bridges messages from page_captcha.js (real page JS world, avoiding XrayWrapper isolation).
+    window.addEventListener("message", (event) => {
+      if (event.origin !== currentUrl.origin || !event.data || event.data.source !== "c001apk_wear") return;
+      const msg = event.data;
+      if (msg.type === "status") {
+        setTitleStatus(String(msg.state || "loading"), String(msg.msg || ""));
+        sendToNative({ type: "status", state: String(msg.state || "loading"), msg: String(msg.msg || "") });
+      } else if (msg.type === "verified") {
+        const cid = String(msg.cid || captchaId);
+        const validate = String(msg.validate || "");
+        setTitleStatus("done", "验证通过，正在返回…");
+        sendToNative({ type: "verified", cid, validate });
+      }
+    });
 
-    const sdk = document.createElement("script");
-    sdk.src = "https://cstaticdun.126.net/load.min.js?t=" + Date.now();
-    sdk.async = true;
-    sdk.onerror = () => {
-      window.clearTimeout(timeout);
-      report("error", "脚本加载失败，请检查网络");
+    setTitleStatus("loading", "正在连接易盾服务…");
+    sendToNative({ type: "status", state: "loading", msg: "正在连接易盾服务…" });
+
+    const captchaEl = document.getElementById("captcha");
+    if (captchaEl) {
+      captchaEl.dataset.captchaId = captchaId;
+      captchaEl.dataset.mode = mode;
+    }
+
+    // Inject page_captcha.js into the page world so it shares window with load.min.js.
+    const bootstrap = document.createElement("script");
+    bootstrap.src = pageScriptUrl;
+    bootstrap.async = false;
+    bootstrap.onerror = () => {
+      setTitleStatus("error", "验证脚本注入失败");
+      sendToNative({ type: "status", state: "error", msg: "验证脚本注入失败" });
     };
-    sdk.onload = () => {
-      const init = window.initNECaptcha;
-      if (typeof init !== "function") {
-        window.clearTimeout(timeout);
-        report("error", "验证组件不可用，请重试");
-        return;
-      }
-      try {
-        init(
-          {
-            captchaId,
-            element: "#captcha",
-            protocol: "https",
-            mode,
-            apiVersion: 2,
-            width: "268px",
-            lang: "zh-CN",
-            onReady: () => {
-              window.clearTimeout(timeout);
-              report("ready", "请完成验证");
-            },
-            onVerify: (err, data) => {
-              if (!err && data && data.validate) {
-                window.clearTimeout(timeout);
-                const callbackUrl =
-                  "c001apk-wear://captcha?cid=" +
-                  encodeURIComponent(captchaId) +
-                  "&validate=" +
-                  encodeURIComponent(data.validate);
-                if (returnNode) {
-                  returnNode.href = callbackUrl;
-                  returnNode.style.display = "inline-flex";
-                }
-                report("done", "验证通过，正在返回…");
-                // Auto-submit back to the waiting CoolapkClient request immediately.
-                window.setTimeout(() => {
-                  window.location.href = callbackUrl;
-                }, 120);
-              } else {
-                report("warn", "未通过，请重试");
-              }
-            },
-          },
-          () => {
-            window.clearTimeout(timeout);
-            report("ready", "请完成验证");
-          },
-          (error) => {
-            window.clearTimeout(timeout);
-            const detail = (error && (error.message || error.msg)) || "请点击刷新重试";
-            report("error", "初始化失败：" + detail);
-          },
-        );
-      } catch (error) {
-        window.clearTimeout(timeout);
-        report("error", "异常：" + ((error && error.message) || "请重试"));
-      }
-    };
-    document.head.appendChild(sdk);
+    (document.head || document.documentElement).appendChild(bootstrap);
   } catch (err) {
     try {
-      document.title = "CW_STATE:error:启动异常";
+      document.title = "CW_STATE:error:扩展异常";
     } catch (_) {}
   }
 })();

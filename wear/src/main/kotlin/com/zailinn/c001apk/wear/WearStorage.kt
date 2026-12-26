@@ -144,10 +144,16 @@ class WearStorage(private val context: Context) {
         val BLOCKED_UIDS = stringPreferencesKey("blocked_uids")
         val BLOCKED_TOPICS = stringPreferencesKey("blocked_topics")
         val LOCAL_FOLLOWS = stringPreferencesKey("local_follows")
+        val INSTALL_TIME = stringPreferencesKey("install_time")
     }
 
     suspend fun loadAll(): LoadedWearState {
         val prefs = context.wearDataStore.data.first()
+        var installTime = prefs[Keys.INSTALL_TIME].orEmpty()
+        if (installTime.isBlank()) {
+            installTime = System.currentTimeMillis().toString()
+            context.wearDataStore.edit { it[Keys.INSTALL_TIME] = installTime }
+        }
         val accounts = decodeList<WearAccount>(prefs[Keys.ACCOUNTS])
         val activeUid = prefs[Keys.ACTIVE_UID].orEmpty()
         val savedSession = decodeObj<WearSavedSession>(prefs[Keys.SAVED_SESSION]) ?: WearSavedSession()
@@ -176,6 +182,7 @@ class WearStorage(private val context: Context) {
             blockedUids = decodeList<String>(prefs[Keys.BLOCKED_UIDS]).toSet(),
             blockedTopics = decodeList<String>(prefs[Keys.BLOCKED_TOPICS]).toSet(),
             localFollows = decodeList(prefs[Keys.LOCAL_FOLLOWS]),
+            installTime = installTime,
         )
     }
 
@@ -244,4 +251,5 @@ data class LoadedWearState(
     val blockedUids: Set<String>,
     val blockedTopics: Set<String>,
     val localFollows: List<WearFollowItem>,
+    val installTime: String,
 )

@@ -1,6 +1,7 @@
 package com.zailinn.c001apk.wear
 
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,12 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -24,6 +23,7 @@ import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
@@ -71,6 +72,18 @@ import com.zailinn.c001apk.core.net.readApiObject
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.jsoup.Jsoup
+
+/** Matches upstream NotificationCard.noticeLink: prefer content links over /u/ sender links. */
+private fun extractNoticeLink(note: String): String? {
+    val links = runCatching {
+        Jsoup.parseBodyFragment(note).select("a[href]").map { it.attr("href").trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("javascript:", ignoreCase = true) }
+    }.getOrDefault(emptyList())
+    fun isUser(link: String) = Regex("^(https?://(www\\.)?coolapk1?s?\\.com)?/u/", RegexOption.IGNORE_CASE).containsMatchIn(link)
+    return links.firstOrNull { !isUser(it) } ?: links.firstOrNull()
+}
 
 @Composable
 fun WearMineScreen(
@@ -78,12 +91,12 @@ fun WearMineScreen(
     onOpenLogin: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenUser: (String) -> Unit,
+    onOpenUserList: (type: String, uid: String, title: String) -> Unit,
     onOpenNotifications: (String) -> Unit,
     onOpenLocalList: (String) -> Unit,
     onOpenCollections: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val account by container.activeAccount.collectAsState()
     var counts by remember(account?.uid) { mutableStateOf<List<Int>>(List(5) { 0 }) }
 
@@ -91,7 +104,10 @@ fun WearMineScreen(
         val current = account ?: return@LaunchedEffect
         runCatching {
             val body = readApiObject(container.repository.profile(current.uid))
-            (body["data"] as? JsonObject)?.let(::Datum)?.let { container.updateAccountProfile(it) }
+            (body["data"] as? JsonObject)?.let(::Datum)?.let { d ->
+                val encoded = d.username?.takeIf { it.isNotBlank() }?.let { Uri.encode(it) }
+                container.updateAccountProfile(if (encoded != null) d.with("username", encoded) else d)
+            }
         }
         runCatching {
             val data = (readApiObject(container.repository.checkCount())["data"] as? JsonObject)?.let(::Datum)
@@ -104,12 +120,9 @@ fun WearMineScreen(
         container.refreshUnreadCount()
     }
 
-    WearListScaffold(topPadding = 30.dp) {
+    WearListScaffold(topPadding = 34.dp) {
         item(key = "account-card") {
-            WearCard(onClick = {
-                val acc = account
-                if (acc == null) onOpenLogin() else onOpenAccounts()
-            }) {
+            WearCard(onClick = { if (account == null) onOpenLogin() else onOpenAccounts() }) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -124,20 +137,24 @@ fun WearMineScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            if (account != null) "LV${account?.level ?: 0} · 点击切换或管理账号" else "支持密码与 Cookie 登录",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        val sub = account?.let {
+                            if (it.nextExp > 0) "LV${it.level} · ${it.exp}/${it.nextExp} · 管理账号" else "LV${it.level} · 点击管理账号"
+                        } ?: "支持 Cookie 与密码登录"
+                        Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.outline)
                 }
             }
         }
 
-        if (account != null) {
+        account?.let { acc ->
+            item(key = "mine-quick") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                    WearPillChip("我的动态", selected = false) { onOpenUser(acc.uid) }
+                    WearPillChip("关注", selected = false) { onOpenUserList("FOLLOW", acc.uid, "我的关注") }
+                    WearPillChip("粉丝", selected = false) { onOpenUserList("FAN", acc.uid, "我的粉丝") }
+                }
+            }
             item(key = "notif-head") { WearSectionLabel("消息与通知") }
             val entries = listOf(
                 Triple("@我的动态", Icons.Rounded.AlternateEmail, "AT"),
@@ -148,15 +165,10 @@ fun WearMineScreen(
             )
             entries.forEachIndexed { idx, (label, icon, type) ->
                 item(key = "n_$type") {
-                    WearNavRow(
-                        label = label,
-                        icon = icon,
-                        badge = counts.getOrElse(idx) { 0 },
-                        onClick = {
-                            counts = counts.toMutableList().also { it[idx] = 0 }
-                            onOpenNotifications(type)
-                        },
-                    )
+                    WearNavRow(label, icon, badge = counts.getOrElse(idx) { 0 }) {
+                        counts = counts.toMutableList().also { it[idx] = 0 }
+                        onOpenNotifications(type)
+                    }
                 }
             }
         }
@@ -165,6 +177,8 @@ fun WearMineScreen(
         item(key = "s-fav") { WearNavRow("本地收藏", Icons.Rounded.Bookmark) { onOpenLocalList("fav") } }
         if (account != null) {
             item(key = "s-col") { WearNavRow("云端收藏夹", Icons.Rounded.CollectionsBookmark) { onOpenCollections() } }
+            item(key = "s-like") { WearNavRow("我赞过的", Icons.Rounded.ThumbUp) { onOpenUserList("LIKE", account!!.uid, "我赞过的") } }
+            item(key = "s-reply") { WearNavRow("我的回复", Icons.AutoMirrored.Rounded.Message) { onOpenUserList("REPLY", account!!.uid, "我的回复") } }
         }
         item(key = "s-hist") { WearNavRow("浏览历史", Icons.Rounded.History) { onOpenLocalList("history") } }
         item(key = "s-follow") { WearNavRow("本地关注", Icons.Rounded.StarOutline) { onOpenLocalList("follow") } }
@@ -190,35 +204,14 @@ fun WearNavRow(
         ) {
             Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(19.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (badge > 0) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.error)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        if (badge > 99) "99+" else badge.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onError,
-                    )
+                Box(Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.error).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    Text(if (badge > 99) "99+" else badge.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onError)
                 }
             } else {
                 Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
@@ -231,11 +224,12 @@ fun WearNavRow(
 fun WearNotificationsScreen(
     container: WearContainer,
     type: String,
-    onOpenFeed: (String, Boolean) -> Unit,
     onOpenUser: (String) -> Unit,
+    onOpenLink: (String, String?) -> Unit,
     onOpenChat: (ukey: String, uid: String, username: String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
     val (title, url) = when (type) {
         "AT" -> "@我的动态" to "/v6/notification/atMeList"
         "COMMENT" -> "@我的评论" to "/v6/notification/atCommentMeList"
@@ -243,18 +237,13 @@ fun WearNotificationsScreen(
         "FOLLOW" -> "好友关注" to "/v6/notification/contactsFollowList"
         else -> "私信会话" to "/v6/message/list"
     }
-    val state = remember(type) {
-        WearPagedState(scope) { page -> container.repository.notifications(url, page) }
-    }
+    val state = remember(type) { WearPagedState(scope) { page -> container.repository.notifications(url, page) } }
     LaunchedEffect(type) { state.ensureStarted() }
+    WearAutoLoadMore(listState, state.items.size, !state.loading && !state.loadingMore && !state.ended) { state.loadMore() }
 
-    WearListScaffold(topPadding = 30.dp) {
+    WearListScaffold(state = listState, topPadding = 34.dp) {
         item(key = "nt-head") {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 WearCircleAction(Icons.Rounded.Refresh, "刷新", size = 28.dp) { state.refresh() }
             }
@@ -271,7 +260,10 @@ fun WearNotificationsScreen(
                 WearCard(onClick = { onOpenChat(ukey, uid, name) }) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            WearAvatar(item.userAvatar ?: item.string("messageUserAvatar"), size = 26.dp)
+                            // Upstream field name is messageUserAvatar.
+                            WearAvatar(item.string("messageUserAvatar") ?: item.userAvatar, size = 26.dp) {
+                                if (uid.isNotBlank()) onOpenUser(uid)
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -314,22 +306,41 @@ fun WearNotificationsScreen(
                 }
             } else {
                 val actor = item.string("fromusername") ?: item.displayName.ifBlank { "酷友" }
-                val feedId = extractCoolapkId(item.url, "/feed/") ?: item.string("source_id")
+                val note = item.string("note").orEmpty()
+                val fromUid = item.string("fromuid") ?: item.uid
+                // Upstream NotificationCard uses fromUserAvatar (camelCase)!
+                val avatar = item.string("fromUserAvatar") ?: item.string("fromuseravatar") ?: item.userAvatar
                 WearCard(onClick = {
                     when {
-                        type == "FOLLOW" -> (item.string("fromuid") ?: item.uid)?.let(onOpenUser)
-                        !feedId.isNullOrBlank() -> onOpenFeed(feedId, type == "COMMENT")
+                        item.string("type") == "contacts_follow" || type == "FOLLOW" -> fromUid?.let(onOpenUser)
+                        !item.url.isNullOrBlank() -> onOpenLink(item.url!!, null)
+                        else -> extractNoticeLink(note)?.let { onOpenLink(it, null) }
                     }
                 }) {
                     Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        WearAvatar(item.string("fromuseravatar") ?: item.userAvatar, size = 24.dp)
+                        WearAvatar(avatar, size = 24.dp) { fromUid?.let(onOpenUser) }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(actor, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            val note = wearPlainText(item.string("note") ?: item.message.orEmpty())
-                            if (note.isNotBlank()) {
-                                Text(note, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            val cleanNote = wearPlainText(note.ifBlank { item.message.orEmpty() })
+                            if (cleanNote.isNotBlank()) Text(cleanNote, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(wearRelativeTime(item.dateline), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                                if (item.id != null) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除通知",
+                                        tint = MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.size(14.dp).clickable {
+                                            scope.launch {
+                                                runCatching {
+                                                    container.repository.postAction("/v6/notification/delete", id = item.id)
+                                                    state.removeById(item.id)
+                                                }.onFailure { container.toast(it.message ?: "删除失败") }
+                                            }
+                                        },
+                                    )
+                                }
                             }
-                            Text(wearRelativeTime(item.dateline), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
                         }
                     }
                 }
@@ -354,9 +365,7 @@ fun WearChatScreen(
     var sending by remember { mutableStateOf(false) }
 
     val state = remember(ukey) {
-        WearPagedState(scope) { page ->
-            container.repository.messageList("/v6/message/chat", ukey = ukey, page = page)
-        }
+        WearPagedState(scope) { page -> container.repository.messageList("/v6/message/chat", ukey = ukey, page = page) }
     }
     LaunchedEffect(ukey) { state.ensureStarted() }
 
@@ -370,14 +379,12 @@ fun WearChatScreen(
                 val sent = (res.data as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::Datum) }.orEmpty()
                 if (sent.isNotEmpty()) state.updateAll { sent + it }
                 input = ""
-            }.onFailure {
-                container.toast(it.message ?: "发送失败")
-            }
+            }.onFailure { container.toast(it.message ?: "发送失败") }
             sending = false
         }
     }
 
-    WearListScaffold(topPadding = 30.dp) {
+    WearListScaffold(topPadding = 34.dp) {
         item(key = "c-head") { WearSectionLabel("私信 · $username") }
         item(key = "c-input") {
             WearCard {
@@ -421,11 +428,7 @@ fun WearChatScreen(
                             model = pic,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(82.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onOpenImage(listOf(pic), 0) },
+                            modifier = Modifier.fillMaxWidth().height(82.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpenImage(listOf(pic), 0) },
                         )
                     } else if (isImageMsg && msg.id != null) {
                         WearPillChip("查看图片", selected = false) {
@@ -438,7 +441,24 @@ fun WearChatScreen(
                             }
                         }
                     }
-                    Text(wearRelativeTime(msg.dateline), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(wearRelativeTime(msg.dateline), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (msg.id != null) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = "删除消息",
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(14.dp).clickable {
+                                    scope.launch {
+                                        runCatching {
+                                            container.repository.getAction("/v6/message/delete", listOf("ukey" to ukey, "id" to msg.id!!))
+                                            state.removeById(msg.id)
+                                        }.onFailure { container.toast(it.message ?: "删除失败") }
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -472,22 +492,13 @@ fun WearComposerScreen(
             try {
                 val result = when (targetType) {
                     "new" -> container.repository.createFeed(
-                        listOf(
-                            "type" to "feed",
-                            "message" to clean,
-                            "status" to if (checked) "-1" else "1",
-                            "pic" to "",
-                        ),
+                        listOf("type" to "feed", "message" to clean, "status" to if (checked) "-1" else "1", "pic" to ""),
                     )
                     "feed_reply" -> container.repository.reply(
-                        targetId,
-                        "feed",
-                        listOf("message" to clean, "replyAndForward" to if (checked) "1" else "0", "pic" to ""),
+                        targetId, "feed", listOf("message" to clean, "replyAndForward" to if (checked) "1" else "0", "pic" to ""),
                     )
                     else -> container.repository.reply(
-                        targetId,
-                        "reply",
-                        listOf("message" to clean, "replyAndForward" to if (checked) "1" else "0", "pic" to ""),
+                        targetId, "reply", listOf("message" to clean, "replyAndForward" to if (checked) "1" else "0", "pic" to ""),
                     )
                 }
                 when {
@@ -509,7 +520,7 @@ fun WearComposerScreen(
         }
     }
 
-    WearListScaffold(topPadding = 30.dp) {
+    WearListScaffold(topPadding = 34.dp) {
         item { WearSectionLabel(if (targetType == "new") "发布动态" else "发表回复") }
         item {
             WearCard {
@@ -548,13 +559,13 @@ fun WearComposerScreen(
                         }
                         BasicTextField(
                             value = captchaCode,
-                            onValueChange = { captchaCode = it },
+                            onValueChange = { captchaCode = it.filter(Char::isLetterOrDigit).take(4) },
                             singleLine = true,
                             textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(8.dp),
                             decorationBox = { inner ->
-                                if (captchaCode.isEmpty()) Text("输入验证码", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                                if (captchaCode.isEmpty()) Text("输入4位验证码", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
                                 inner()
                             },
                         )
@@ -563,13 +574,20 @@ fun WearComposerScreen(
                                 scope.launch {
                                     runCatching {
                                         val vr = container.repository.requestValidate(captchaCode.trim())
-                                        if (vr.message == null) {
-                                            captchaBytes = null
-                                            captchaCode = ""
-                                            submit()
-                                        } else {
-                                            container.toast(vr.message!!)
-                                            captchaBytes = container.repository.captchaImage()
+                                        // Matches upstream ComposerSheet.kt:305 exact success condition.
+                                        when {
+                                            vr.dataText == "验证通过" -> {
+                                                captchaBytes = null
+                                                captchaCode = ""
+                                                submit()
+                                            }
+                                            vr.message != null -> {
+                                                container.toast(vr.message!!)
+                                                if (vr.message == "请输入正确的图形验证码") {
+                                                    captchaBytes = container.repository.captchaImage()
+                                                }
+                                            }
+                                            else -> container.toast("验证未通过，请重试")
                                         }
                                     }.onFailure { container.toast(it.message ?: "验证失败") }
                                 }
@@ -592,7 +610,11 @@ fun WearComposerScreen(
 }
 
 @Composable
-fun WearCollectionsScreen(container: WearContainer, feedId: String?) {
+fun WearCollectionsScreen(
+    container: WearContainer,
+    feedId: String?,
+    onOpenCollectionItems: (id: String, title: String) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var result by remember(feedId) { mutableStateOf<LoadResult<List<Datum>>>(LoadResult.Loading) }
     var newTitle by remember { mutableStateOf("") }
@@ -603,7 +625,7 @@ fun WearCollectionsScreen(container: WearContainer, feedId: String?) {
     }
     LaunchedEffect(feedId) { reload() }
 
-    WearListScaffold(topPadding = 30.dp) {
+    WearListScaffold(topPadding = 34.dp) {
         item { WearSectionLabel(if (feedId != null) "收藏到云端" else "云端收藏夹") }
         when (val r = result) {
             LoadResult.Loading -> item { WearLoadingRow() }
@@ -612,6 +634,7 @@ fun WearCollectionsScreen(container: WearContainer, feedId: String?) {
             is LoadResult.Success -> {
                 items(items = r.value, key = { "col_${it.id ?: it.hashCode()}" }) { col ->
                     val cid = col.id ?: return@items
+                    val cTitle = col.title ?: "收藏夹"
                     val collected = col.int("isBeCollected") == 1
                     WearCard(onClick = {
                         if (feedId != null) {
@@ -622,25 +645,50 @@ fun WearCollectionsScreen(container: WearContainer, feedId: String?) {
                                     reload()
                                 }.onFailure { container.toast(it.message ?: "操作失败") }
                             }
+                        } else {
+                            onOpenCollectionItems(cid, cTitle)
                         }
                     }) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(
-                                Icons.Rounded.CollectionsBookmark,
-                                null,
-                                tint = if (collected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(col.title ?: "收藏夹", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                Text("${col.int("item_num") ?: 0} 条", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (feedId != null) {
-                                Text(
-                                    if (collected) "已收" else "加入",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (collected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(
+                                    Icons.Rounded.CollectionsBookmark,
+                                    null,
+                                    tint = if (collected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(cTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                    Text("${col.int("item_num") ?: 0} 条", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (feedId != null) {
+                                    Text(if (collected) "已收" else "加入", style = MaterialTheme.typography.labelSmall, color = if (collected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            if (feedId == null) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    WearPillChip("清理失效", selected = false, icon = Icons.Rounded.CleaningServices) {
+                                        scope.launch {
+                                            runCatching {
+                                                val res = container.repository.clearInvalidCollectionItems(cid)
+                                                container.toast(res.dataText ?: "已提交清理")
+                                            }.onFailure { container.toast(it.message ?: "清理失败") }
+                                        }
+                                    }
+                                    if (col.int("is_default") != 1) {
+                                        WearPillChip("删除", selected = false, icon = Icons.Rounded.DeleteOutline) {
+                                            scope.launch {
+                                                runCatching {
+                                                    container.repository.deleteCollection(cid)
+                                                    container.toast("已删除收藏夹")
+                                                    reload()
+                                                }.onFailure { container.toast(it.message ?: "删除失败") }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -668,7 +716,7 @@ fun WearCollectionsScreen(container: WearContainer, feedId: String?) {
                             scope.launch {
                                 runCatching {
                                     val res = container.repository.createCollection(title, "", open = false)
-                                    val createdId = res.dataObject?.get("id")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                                    val createdId = (res.dataObject?.get("id") as? JsonPrimitive)?.content
                                     if (feedId != null && !createdId.isNullOrBlank()) {
                                         container.repository.setCollected(createdId, feedId, true)
                                     }
@@ -699,7 +747,7 @@ fun WearLocalListScreen(
     val blockedUids by container.blockedUids.collectAsState()
     val blockedTopics by container.blockedTopics.collectAsState()
 
-    WearListScaffold(topPadding = 30.dp) {
+    WearListScaffold(topPadding = 34.dp) {
         when (kind) {
             "fav" -> {
                 item { WearSectionLabel("本地收藏 (${favorites.size})") }
@@ -734,9 +782,7 @@ fun WearLocalListScreen(
                 item { WearSectionLabel("本地关注 (${follows.size})") }
                 if (follows.isEmpty()) item { WearEmptyCard("暂无本地关注") }
                 items(items = follows, key = { "lo_${it.type}_${it.id}" }) { f ->
-                    WearCard(onClick = {
-                        if (f.type == "user") onOpenUser(f.id) else onOpenTopic(f.title, f.id)
-                    }) {
+                    WearCard(onClick = { if (f.type == "user") onOpenUser(f.id) else onOpenTopic(f.title, f.id) }) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             WearAvatar(f.avatar, size = 24.dp)
                             Text(f.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)

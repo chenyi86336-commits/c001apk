@@ -132,8 +132,12 @@ class WearContainer(private val context: Context) {
     private fun sessionOwner(): String =
         "${session.account?.uid.orEmpty()}|${_protocol.value.deviceId.orEmpty()}"
 
+    var installTime: String = ""
+        private set
+
     init {
         val initial = runBlocking { storage.loadAll() }
+        installTime = initial.installTime
         _accounts.value = initial.accounts
         _protocol.value = initial.protocol
         _useDeviceProfile.value = initial.useDeviceProfile
@@ -304,11 +308,12 @@ class WearContainer(private val context: Context) {
     suspend fun importSzlmId(raw: String): String? {
         return try {
             val id = OfficialDeviceIdentity.parseInput(raw)
-            val updated = _protocol.value.copy(szlmId = id).withDevice()
+            val updated = _protocol.value.copy(szlmId = id).withProfile(WearProtocolData.localProfile())
             _protocol.value = updated
+            _useDeviceProfile.value = true
             _deviceRejected.value = false
             session.sessid = ""
-            storage.saveProtocol(updated, _useDeviceProfile.value)
+            storage.saveProtocol(updated, true)
             storage.saveSession(WearSavedSession())
             null
         } catch (e: IllegalArgumentException) {
@@ -327,7 +332,15 @@ class WearContainer(private val context: Context) {
     }
 
     suspend fun regenerateProtocolDevice() {
-        val updated = ProtocolParams.generate(szlmId = _protocol.value.szlmId)
+        if (_protocol.value.szlmId.isNotEmpty()) {
+            toast("已导入数盟 ID 时不能随机更换机型，请先清除")
+            return
+        }
+        val currentProfile = _protocol.value.profile
+        var updated: ProtocolParams
+        do {
+            updated = ProtocolParams.generate()
+        } while (updated.profile == currentProfile)
         _protocol.value = updated
         _useDeviceProfile.value = false
         _deviceRejected.value = false

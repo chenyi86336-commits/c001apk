@@ -45,6 +45,7 @@ jobs:
       - name: Validate CAPTCHA extension
         run: |
           node --check wear/src/main/assets/captcha_extension/captcha.js
+          node --check wear/src/main/assets/captcha_extension/page_captcha.js
           python3 -m json.tool wear/src/main/assets/captcha_extension/manifest.json >/dev/null
 
       - name: Build Wear OS release APK
@@ -68,6 +69,7 @@ jobs:
               required = [
                   "assets/captcha_extension/manifest.json",
                   "assets/captcha_extension/captcha.js",
+                  "assets/captcha_extension/page_captcha.js",
               ]
               missing = [f for f in required if f not in names]
               assert not missing, f"Missing assets: {missing}"

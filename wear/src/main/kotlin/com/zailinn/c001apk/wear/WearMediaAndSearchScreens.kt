@@ -67,6 +67,8 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.math.abs
 
 /** Edge-swipe back detector running in Initial pass so HorizontalPager cannot trap the user. */
@@ -267,7 +269,7 @@ fun WearSearchScreen(
         onSearch(clean)
     }
 
-    WearListScaffold(topPadding = 32.dp) {
+    WearListScaffold(topPadding = 34.dp) {
         item(key = "title") { WearSectionLabel("搜索酷安") }
         item(key = "input") {
             WearCard {
@@ -347,6 +349,7 @@ fun WearSearchResultScreen(
     onOpenUser: (String) -> Unit,
     onOpenTopic: (String?, String?) -> Unit,
     onOpenApp: (String) -> Unit,
+    onOpenLink: (String, String?) -> Unit,
     onOpenImage: (List<String>, Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -365,7 +368,14 @@ fun WearSearchResultScreen(
     }
     LaunchedEffect(keyword, type, sort) { state.ensureStarted() }
 
-    WearListScaffold(state = listState, topPadding = 30.dp) {
+    WearAutoLoadMore(
+        listState = listState,
+        itemCount = state.items.size,
+        canLoadMore = !state.loading && !state.loadingMore && !state.ended && state.items.isNotEmpty(),
+        onLoadMore = { state.loadMore() },
+    )
+
+    WearListScaffold(state = listState, topPadding = 34.dp) {
         item(key = "sr-title") { WearSectionLabel("「$keyword」") }
         item(key = "sr-types") {
             Row(
@@ -401,10 +411,34 @@ fun WearSearchResultScreen(
                 loadImages = settings.loadImages,
                 onOpenFeed = { id -> onOpenFeed(id, false) },
                 onOpenReplies = { id -> onOpenFeed(id, true) },
-                onLike = {},
+                onLike = {
+                    val id = item.id ?: return@WearEntityRow
+                    if (!container.session.isLogin) {
+                        container.toast("请先登录后点赞")
+                        return@WearEntityRow
+                    }
+                    scope.launch {
+                        val liked = item.isLiked
+                        val url = if (liked) "/v6/feed/unlike" else "/v6/feed/like"
+                        val optimisticCount = item.int("likenum")?.let { (it + if (liked) -1 else 1).coerceAtLeast(0) }
+                        state.replaceById(id) {
+                            it.with("likenum", optimisticCount?.toString() ?: it.string("likenum"))
+                                .with("userAction", JsonObject(mapOf("like" to JsonPrimitive(if (liked) 0 else 1))))
+                        }
+                        runCatching {
+                            val res = container.repository.postAction(url, id = id)
+                            val realCount = (res.dataObject?.get("count") as? JsonPrimitive)?.content
+                            if (realCount != null) state.replaceById(id) { it.with("likenum", realCount) }
+                        }.onFailure { err ->
+                            state.replaceById(id) { item }
+                            container.toast(err.message ?: "点赞失败")
+                        }
+                    }
+                },
                 onOpenUser = onOpenUser,
                 onOpenTopic = onOpenTopic,
                 onOpenApp = onOpenApp,
+                onOpenLink = onOpenLink,
                 onOpenImage = onOpenImage,
             )
         }

@@ -45,6 +45,7 @@ class WearPagedState(
 
     fun refresh() {
         job?.cancel()
+        started = true
         page = 1
         firstItem = null
         lastItem = null
@@ -55,16 +56,7 @@ class WearPagedState(
         job = scope.launch {
             try {
                 when (val result = loader(Page(1))) {
-                    is LoadResult.Success -> {
-                        val rows = result.value
-                        val datumPage = rows as? DatumPage
-                        items = rows
-                        isPublic = result.isPublic
-                        firstItem = datumPage?.rawFirstId ?: rows.firstOrNull()?.id
-                        lastItem = datumPage?.rawLastId ?: rows.lastOrNull()?.id
-                        ended = rows.isEmpty()
-                        page = 2
-                    }
+                    is LoadResult.Success -> applyFirstPage(result.value, result.isPublic)
                     LoadResult.Empty -> {
                         items = emptyList()
                         ended = true
@@ -84,10 +76,31 @@ class WearPagedState(
         }
     }
 
+    /** Atomically replaces page 1 (e.g. after unlocking replies via CAPTCHA) and advances cursor to page 2. */
+    fun replaceFirstPage(rows: List<Datum>, isPublic: Boolean = false) {
+        job?.cancel()
+        started = true
+        loading = false
+        loadingMore = false
+        error = null
+        applyFirstPage(rows, isPublic)
+    }
+
+    private fun applyFirstPage(rows: List<Datum>, isPublicFlag: Boolean) {
+        val datumPage = rows as? DatumPage
+        items = rows
+        isPublic = isPublicFlag
+        firstItem = datumPage?.rawFirstId ?: rows.firstOrNull()?.id
+        lastItem = datumPage?.rawLastId ?: rows.lastOrNull()?.id
+        ended = rows.isEmpty()
+        page = 2
+    }
+
     fun loadMore() {
         if (loading || loadingMore || ended) return
         loadingMore = true
         error = null
+        val prevLast = lastItem
         val requested = Page(page, firstItem, lastItem)
         job = scope.launch {
             try {
@@ -105,8 +118,10 @@ class WearPagedState(
                             }
                             items = items + added
                             if (firstItem.isNullOrEmpty()) firstItem = datumPage?.rawFirstId ?: rows.firstOrNull()?.id
-                            lastItem = datumPage?.rawLastId ?: rows.lastOrNull()?.id
-                            ended = added.isEmpty() && datumPage?.rawLastId == null
+                            val nextLast = datumPage?.rawLastId ?: rows.lastOrNull()?.id
+                            lastItem = nextLast
+                            // Guard against servers returning the identical last page repeatedly.
+                            ended = added.isEmpty() && (nextLast == null || nextLast == prevLast)
                             page++
                         }
                     }
@@ -140,11 +155,5 @@ class WearPagedState(
 
     fun updateAll(transform: (List<Datum>) -> List<Datum>) {
         items = transform(items)
-    }
-
-    fun replaceContents(newItems: List<Datum>, isEnded: Boolean, noticeError: String? = null) {
-        items = newItems
-        ended = isEnded
-        error = noticeError
     }
 }

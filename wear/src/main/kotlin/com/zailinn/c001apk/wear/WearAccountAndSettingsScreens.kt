@@ -71,16 +71,19 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.jsoup.Jsoup
 
+private val wearLoginJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
 @Composable
 fun WearAccountsScreen(
     container: WearContainer,
     onOpenLogin: () -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val accounts by container.accounts.collectAsState()
     val active by container.activeAccount.collectAsState()
 
-    WearListScaffold(topPadding = 30.dp) {
+    WearListScaffold(topPadding = 34.dp) {
         item { WearSectionLabel("账号管理") }
         items(items = accounts, key = { "acc_${it.uid}" }) { acc ->
             val selected = acc.uid == active?.uid
@@ -105,6 +108,15 @@ fun WearAccountsScreen(
                             scope.launch { container.removeAccount(acc.uid) }
                         },
                     )
+                }
+            }
+        }
+        active?.let { acc ->
+            item {
+                WearPillChip("复制当前 Cookie（勿分享）", selected = false) {
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("coolapk_cookie", acc.credentials().toCookie()))
+                    container.toast("已复制 Cookie，等同账号密码请勿分享")
                 }
             }
         }
@@ -257,7 +269,7 @@ fun WearLoginScreen(container: WearContainer, onDone: () -> Unit) {
                         scope.launch {
                             try {
                                 val res = container.repository.login(hash, username.trim(), password, captchaCode.trim())
-                                val body = Json { ignoreUnknownKeys = true; isLenient = true }
+                                val body = wearLoginJson
                                     .parseToJsonElement(res.text) as? JsonObject ?: throw ApiFailure.invalidResponse
                                 val code = (body["status"] as? JsonPrimitive)?.content?.toIntOrNull()
                                 val msg = (body["message"] as? JsonPrimitive)?.content.orEmpty()
