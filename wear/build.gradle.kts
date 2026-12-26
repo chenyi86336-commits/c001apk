@@ -13,18 +13,18 @@ val wearKeystoreProps = Properties().apply {
     val file = rootProject.file("wear-key.properties")
     if (file.isFile) file.inputStream().use(::load)
 }
-val wearStoreFilePath = System.getenv("WEAR_KEYSTORE")
-    ?: wearKeystoreProps.getProperty("storeFile")
+val wearStoreFilePath = System.getenv("WEAR_KEYSTORE")?.takeIf { it.isNotBlank() }
+    ?: wearKeystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }
     ?: "wear-release.jks"
 val wearStoreFile = file(wearStoreFilePath)
-val wearStorePassword = System.getenv("WEAR_KEYSTORE_PASSWORD")
-    ?: wearKeystoreProps.getProperty("storePassword")
+val wearStorePassword = System.getenv("WEAR_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: wearKeystoreProps.getProperty("storePassword")?.takeIf { it.isNotBlank() }
     ?: "c001apkwear"
-val wearKeyAlias = System.getenv("WEAR_KEY_ALIAS")
-    ?: wearKeystoreProps.getProperty("keyAlias")
+val wearKeyAlias = System.getenv("WEAR_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    ?: wearKeystoreProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
     ?: "c001apk-wear"
-val wearKeyPassword = System.getenv("WEAR_KEY_PASSWORD")
-    ?: wearKeystoreProps.getProperty("keyPassword")
+val wearKeyPassword = System.getenv("WEAR_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: wearKeystoreProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
     ?: "c001apkwear"
 val hasWearSigning = wearStoreFile.isFile && wearStorePassword.isNotEmpty() && wearKeyAlias.isNotEmpty() && wearKeyPassword.isNotEmpty()
 

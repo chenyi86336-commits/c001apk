@@ -75,7 +75,12 @@ jobs:
           sha256sum "$out" > dist/SHA256SUMS.txt
           ls -lh dist/
           APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
-          "$APKSIGNER" verify --print-certs "$out"
+          CERT_INFO="$("$APKSIGNER" verify --print-certs "$out")"
+          echo "$CERT_INFO"
+          if echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
+            echo "ERROR: APK fell back to ephemeral Android Debug signing!"
+            exit 1
+          fi
           python3 - <<'PYCHECK'
           import zipfile
           apk = "dist/c001apk-WearOS-GalaxyWatch7-ARMv7.apk"
