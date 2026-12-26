@@ -1,11 +1,32 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
 
-val wearVersionName = "1.0.1"
-val wearVersionCode = 2026122602
+val wearVersionName = "1.1.0"
+val wearVersionCode = 2026122603
+
+val wearKeystoreProps = Properties().apply {
+    val file = rootProject.file("wear-key.properties")
+    if (file.isFile) file.inputStream().use(::load)
+}
+val wearStoreFilePath = System.getenv("WEAR_KEYSTORE")
+    ?: wearKeystoreProps.getProperty("storeFile")
+    ?: "wear-release.jks"
+val wearStoreFile = file(wearStoreFilePath)
+val wearStorePassword = System.getenv("WEAR_KEYSTORE_PASSWORD")
+    ?: wearKeystoreProps.getProperty("storePassword")
+    ?: "c001apkwear"
+val wearKeyAlias = System.getenv("WEAR_KEY_ALIAS")
+    ?: wearKeystoreProps.getProperty("keyAlias")
+    ?: "c001apk-wear"
+val wearKeyPassword = System.getenv("WEAR_KEY_PASSWORD")
+    ?: wearKeystoreProps.getProperty("keyPassword")
+    ?: "c001apkwear"
+val hasWearSigning = wearStoreFile.isFile && wearStorePassword.isNotEmpty() && wearKeyAlias.isNotEmpty() && wearKeyPassword.isNotEmpty()
 
 android {
     namespace = "com.zailinn.c001apk.wear"
@@ -27,6 +48,17 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasWearSigning) {
+            create("wearRelease") {
+                storeFile = wearStoreFile
+                storePassword = wearStorePassword
+                keyAlias = wearKeyAlias
+                keyPassword = wearKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             // Keep R8 shrinking enabled with explicit keep rules for GeckoView and serialization
@@ -34,7 +66,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasWearSigning) signingConfigs.getByName("wearRelease") else signingConfigs.getByName("debug")
         }
         debug {
             applicationIdSuffix = ".debug"

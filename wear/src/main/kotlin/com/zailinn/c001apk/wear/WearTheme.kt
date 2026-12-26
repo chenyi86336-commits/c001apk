@@ -116,7 +116,7 @@ fun WearC001apkTheme(
     }
     val density = LocalDensity.current
     val scaled = remember(density, settings.fontScale) {
-        Density(density.density, density.fontScale * settings.fontScale.coerceIn(0.85f, 1.2f))
+        Density(density.density, density.fontScale * settings.fontScale.coerceIn(0.8f, 1.5f))
     }
     CompositionLocalProvider(
         LocalWearSettings provides settings,

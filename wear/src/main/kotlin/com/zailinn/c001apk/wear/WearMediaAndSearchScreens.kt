@@ -60,6 +60,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.Icon
@@ -312,7 +313,7 @@ fun WearSearchScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("历史", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("搜索历史 (${history.size})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Icon(
                         Icons.Rounded.DeleteOutline,
                         contentDescription = "清空",
@@ -330,7 +331,25 @@ fun WearSearchScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     history.forEach { kw ->
-                        WearPillChip(kw, selected = false) { submit(kw) }
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable { submit(kw) }
+                                .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(kw, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "删除历史",
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clickable { scope.launch { container.removeSearchHistory(kw) } },
+                            )
+                        }
                     }
                 }
             }
@@ -338,8 +357,33 @@ fun WearSearchScreen(
     }
 }
 
-private val searchTypes = listOf("动态" to "feed", "话题" to "feedTopic", "用户" to "user", "应用" to "apk", "数码" to "product")
-private val searchSorts = listOf("默认" to "default", "最新" to "dateline", "热门" to "hot")
+private val searchTypes = listOf(
+    "综合" to "all",
+    "数码" to "product",
+    "动态" to "feed",
+    "话题" to "feedTopic",
+    "用户" to "user",
+    "应用" to "apk",
+    "游戏" to "game",
+)
+private val searchFeedTypes = listOf(
+    "全部" to "all",
+    "动态" to "feed",
+    "文章" to "feedArticle",
+    "酷图" to "picture",
+    "评论" to "comment",
+    "评分" to "rating",
+    "回答" to "answer",
+    "问答" to "question",
+    "投票" to "vote",
+)
+private val searchSorts = listOf(
+    "默认" to ("default" to 0),
+    "最新" to ("dateline" to 0),
+    "热门" to ("hot" to 0),
+    "评论" to ("reply" to 0),
+    "精确" to ("" to 1),
+)
 
 @Composable
 fun WearSearchResultScreen(
@@ -354,19 +398,50 @@ fun WearSearchResultScreen(
 ) {
     val scope = rememberCoroutineScope()
     val settings by container.settings.collectAsState()
-    var typeIndex by rememberSaveable { mutableStateOf(0) }
-    var sortIndex by rememberSaveable { mutableStateOf(0) }
-    val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
+    var activeKeyword by rememberSaveable(keyword) { mutableStateOf(keyword) }
+    var editText by rememberSaveable(keyword) { mutableStateOf(keyword) }
+    var typeIndex by rememberSaveable(activeKeyword) { mutableStateOf(0) }
+    var feedTypeIndex by rememberSaveable(activeKeyword) { mutableStateOf(0) }
+    var sortIndex by rememberSaveable(activeKeyword) { mutableStateOf(0) }
 
     val type = searchTypes[typeIndex].second
-    val sort = searchSorts[sortIndex].second
+    val feedType = searchFeedTypes[feedTypeIndex].second
+    val (sortValue, isStrict) = searchSorts[sortIndex].second
+    val isOverview = type == "all"
+    val effectiveType = if (isOverview) "feed" else type
 
-    val state = remember(keyword, type, sort) {
-        WearPagedState(scope) { page ->
-            container.repository.search(type, "all", sort, keyword, 0, null, null, page)
+    val cacheKey = "search_${activeKeyword}_${type}_${feedType}_${sortValue}_$isStrict"
+    val listState = remember(cacheKey) { container.retained.listState("scroll_$cacheKey") }
+    val state = remember(cacheKey) {
+        container.retained.paged(cacheKey) { page ->
+            container.repository.search(effectiveType, feedType, sortValue, activeKeyword, isStrict, null, null, page)
         }
     }
-    LaunchedEffect(keyword, type, sort) { state.ensureStarted() }
+
+    var overviewProducts by remember(activeKeyword) { mutableStateOf(container.retained.getCategories("sr_ov_prod_$activeKeyword")) }
+    var overviewTopics by remember(activeKeyword) { mutableStateOf(container.retained.getCategories("sr_ov_topic_$activeKeyword")) }
+
+    LaunchedEffect(activeKeyword, isOverview) {
+        if (isOverview && overviewProducts.isEmpty() && overviewTopics.isEmpty()) {
+            val pRes = container.repository.search("product", "all", "default", activeKeyword, 0, null, null, com.zailinn.c001apk.core.net.Page(1))
+            val tRes = container.repository.search("feedTopic", "all", "default", activeKeyword, 0, null, null, com.zailinn.c001apk.core.net.Page(1))
+            val pItems = (pRes as? com.zailinn.c001apk.core.model.LoadResult.Success)?.value.orEmpty().filter { it.entityType == "product" }.take(3)
+            val tItems = (tRes as? com.zailinn.c001apk.core.model.LoadResult.Success)?.value.orEmpty().filter { it.entityType == "topic" }.take(3)
+            overviewProducts = pItems
+            overviewTopics = tItems
+            container.retained.putCategories("sr_ov_prod_$activeKeyword", pItems)
+            container.retained.putCategories("sr_ov_topic_$activeKeyword", tItems)
+        }
+    }
+    LaunchedEffect(cacheKey) { state.ensureStarted() }
+
+    fun submitNewKeyword() {
+        val clean = editText.trim()
+        if (clean.isEmpty()) return
+        scope.launch { container.addSearchHistory(clean) }
+        activeKeyword = clean
+        typeIndex = 0
+    }
 
     WearAutoLoadMore(
         listState = listState,
@@ -376,7 +451,40 @@ fun WearSearchResultScreen(
     )
 
     WearListScaffold(state = listState, topPadding = 34.dp) {
-        item(key = "sr-title") { WearSectionLabel("「$keyword」") }
+        item(key = "sr-input") {
+            WearCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BasicTextField(
+                        value = editText,
+                        onValueChange = { editText = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { submitNewKeyword() }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (editText.isNotEmpty()) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "清除",
+                            tint = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(16.dp).clickable { editText = "" },
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = "搜索",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp).clickable { submitNewKeyword() },
+                    )
+                }
+            }
+        }
         item(key = "sr-types") {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -387,7 +495,7 @@ fun WearSearchResultScreen(
                 }
             }
         }
-        if (type == "feed") {
+        if (isOverview || type == "feed") {
             item(key = "sr-sorts") {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -398,14 +506,46 @@ fun WearSearchResultScreen(
                     }
                 }
             }
+            item(key = "sr-feed-types") {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    searchFeedTypes.forEachIndexed { idx, (label, _) ->
+                        WearPillChip(label, selected = feedTypeIndex == idx) { feedTypeIndex = idx }
+                    }
+                }
+            }
         }
+        if (isOverview && overviewProducts.isNotEmpty()) {
+            item(key = "sr-ov-p-head") { WearSectionLabel("相关数码") }
+            itemsIndexed(items = overviewProducts, key = { idx, it -> "ovp_${idx}_${it.id ?: ""}" }) { _, p ->
+                WearEntityRow(p, settings.loadImages, { onOpenFeed(it, false) }, { onOpenFeed(it, true) }, {}, onOpenUser, onOpenTopic, onOpenApp, onOpenLink, onOpenImage)
+            }
+            item(key = "sr-ov-p-more") {
+                WearPillChip("查看更多数码", selected = false) { typeIndex = searchTypes.indexOfFirst { it.second == "product" } }
+            }
+        }
+        if (isOverview && overviewTopics.isNotEmpty()) {
+            item(key = "sr-ov-t-head") { WearSectionLabel("相关话题") }
+            itemsIndexed(items = overviewTopics, key = { idx, it -> "ovt_${idx}_${it.id ?: ""}" }) { _, t ->
+                WearEntityRow(t, settings.loadImages, { onOpenFeed(it, false) }, { onOpenFeed(it, true) }, {}, onOpenUser, onOpenTopic, onOpenApp, onOpenLink, onOpenImage)
+            }
+            item(key = "sr-ov-t-more") {
+                WearPillChip("查看更多话题", selected = false) { typeIndex = searchTypes.indexOfFirst { it.second == "feedTopic" } }
+            }
+        }
+        if (isOverview) item(key = "sr-ov-f-head") { WearSectionLabel("动态") }
         if (state.loading && state.items.isEmpty()) {
             item { WearLoadingRow("搜索中…") }
         }
         state.error?.takeIf { state.items.isEmpty() }?.let { err ->
             item { WearErrorCard(err) { state.refresh() } }
         }
-        items(items = state.items, key = { "sr_${type}_${it.id ?: it.entityId ?: it.hashCode()}" }) { item ->
+        itemsIndexed(
+            items = state.items,
+            key = { idx, it -> "sr_${idx}_${type}_${it.entityType}_${it.id ?: it.entityId ?: ""}" },
+        ) { _, item ->
             WearEntityRow(
                 item = item,
                 loadImages = settings.loadImages,

@@ -281,6 +281,7 @@ fun WearApp(container: WearContainer) {
                             onOpenLocalList = { kind -> navController.navigate(WearRoutes.localList(kind)) },
                             onOpenCollections = { navController.navigate(WearRoutes.COLLECTIONS) },
                             onOpenSettings = { navController.navigate(WearRoutes.SETTINGS) },
+                            onOpenSearch = { navController.navigate(WearRoutes.SEARCH) },
                         )
                     }
 
@@ -366,11 +367,26 @@ fun WearApp(container: WearContainer) {
                     }
 
                     composable(WearRoutes.SETTINGS) {
-                        WearSettingsScreen(container) { navController.navigate(WearRoutes.deviceIdentity()) }
+                        WearSettingsScreen(
+                            container = container,
+                            onOpenAccounts = { navController.navigate(WearRoutes.ACCOUNTS) },
+                            onOpenLocalList = { kind -> navController.navigate(WearRoutes.localList(kind)) },
+                            onOpenDeviceIdentity = { navController.navigate(WearRoutes.deviceIdentity()) },
+                            onOpenProtocolParams = { navController.navigate(WearRoutes.PROTOCOL_PARAMS) },
+                            onOpenCaptchaLog = { navController.navigate(WearRoutes.CAPTCHA_LOG) },
+                        )
                     }
 
                     composable(WearRoutes.DEVICE_IDENTITY) {
                         WearDeviceIdentityScreen(container)
+                    }
+
+                    composable(WearRoutes.PROTOCOL_PARAMS) {
+                        WearProtocolParamsScreen(container)
+                    }
+
+                    composable(WearRoutes.CAPTCHA_LOG) {
+                        WearCaptchaLogScreen(container)
                     }
                 }
             }

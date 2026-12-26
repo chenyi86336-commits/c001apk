@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "c001apk Wear CAPTCHA Bridge",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Trusted-origin NetEase Yidun CAPTCHA bridge for Wear OS.",
   "browser_specific_settings": {
     "gecko": {

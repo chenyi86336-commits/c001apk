@@ -2,24 +2,32 @@
 
 <img src="docs/media/banner.png" alt="c001apk — 让酷安，轻一点。" width="100%">
 
-# c001apk
+# c001apk · Wear OS 手表版
 
-**轻量、简体中文的非官方酷安 Android 客户端**
+**基于上游 [ZaiLinn/c001apk](https://github.com/ZaiLinn/c001apk) 的独立 Wear OS / Galaxy Watch 7（32 位 `armeabi-v7a`）酷安客户端**
 
-[![下载](https://img.shields.io/badge/下载-Android_APK-486B78?style=flat-square&logo=android&logoColor=white)](https://github.com/ZaiLinn/c001apk/releases/latest)
-[![Android CI](https://github.com/ZaiLinn/c001apk/actions/workflows/android.yml/badge.svg?branch=main)](https://github.com/ZaiLinn/c001apk/actions/workflows/android.yml)
-![Android](https://img.shields.io/badge/Android-7.0%2B-6E8B74?style=flat-square&logo=android&logoColor=white)
+[![Wear OS CI](https://github.com/chenyi86336-commits/c001apk/actions/workflows/wear-os.yml/badge.svg?branch=main)](https://github.com/chenyi86336-commits/c001apk/actions/workflows/wear-os.yml)
+[![Android CI](https://github.com/chenyi86336-commits/c001apk/actions/workflows/android.yml/badge.svg?branch=main)](https://github.com/chenyi86336-commits/c001apk/actions/workflows/android.yml)
+![Wear OS](https://img.shields.io/badge/Wear_OS-3.0%2B_(ARMv7)-4BE396?style=flat-square&logo=wearos&logoColor=white)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-607D8B?style=flat-square)](LICENSE)
 
-[下载](https://github.com/ZaiLinn/c001apk/releases/latest) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/ZaiLinn/c001apk/issues)
+[下载手表版 APK（Actions）](https://github.com/chenyi86336-commits/c001apk/actions/workflows/wear-os.yml) · [上游 Releases](https://github.com/ZaiLinn/c001apk/releases/latest) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/chenyi86336-commits/c001apk/issues)
 
 </div>
 
 ## 简介
 
-c001apk 是一个第三方酷安客户端，只提供 Android 版。基于 [c001apk-flutter](https://github.com/bggRGjQaUbCoE/c001apk-flutter) 继续维护，它用 Kotlin 和 Jetpack Compose 原生编写，界面采用 Material 3 Expressive，安装包约 4 MB，界面全中文，没有广告。
+本仓库基于上游 [c001apk](https://github.com/ZaiLinn/c001apk)（Kotlin + Jetpack Compose + Material 3 Expressive，溯源 [c001apk-flutter](https://github.com/bggRGjQaUbCoE/c001apk-flutter)）同步维护，并新增原生 **`:wear` 独立手表版模块**，专为 **Samsung Galaxy Watch 7 / Wear OS 圆屏设备（32 位 `armeabi-v7a`，无系统 WebView）** 打造：
 
-## 功能
+- **独立运行 & 内置 GeckoView 引擎**：零 `android.webkit.*` 系统 WebView 依赖，支持在手表上独立完成易盾人机验证（默认**直连模式**绕过酷安网页 WAF 卡死，也可一键切换**酷安源 / 嵌入 / 弹窗**）。
+- **Wear OS Material 3 Expressive 界面**：纯黑 AMOLED 圆屏适配、旋钮/表圈滚动、返回时保留列表数据与精准滚动位置（不再重刷丢帖）。
+- **完整对齐上游功能**：首页动态 / 热门 / 话题 / 数码 / 酷图（含精选/热门/最新）/ 已安装应用更新、完整搜索（综合/数码/动态/话题/用户/应用/游戏 + 排序与类型筛选）、帖子详情 / 全部评论解锁 / 楼中楼、发帖与回复、私信 / 通知 / 云端收藏夹 / 本地收藏与历史 / 关注与黑名单、完整设置与协议参数 / 数盟 ID / 人机验证记录。
+- **固定签名覆盖安装**：`:wear` 默认使用仓库内专用的社区 CI 签名密钥 `wear/wear-release.jks`（SHA-256 见构建日志，与上游手机版签名独立），从 `v1.1.0` 起后续版本均可直接覆盖安装无需卸载；私有构建也可通过 GitHub Secrets（`WEAR_KEYSTORE_BASE64`、`WEAR_KEYSTORE_PASSWORD`、`WEAR_KEY_ALIAS`、`WEAR_KEY_PASSWORD`）覆盖。
+  > 提示：若此前安装过早期 `v1.0.x`（临时 debug 签名），首次升级到 `v1.1.0` 需卸载一次，之后即可永久覆盖升级。
+
+---
+
+## 原版（Android 手机端）功能
 
 **浏览**
 - 首页动态、热门、话题、数码、酷图，以及已安装应用的酷安更新

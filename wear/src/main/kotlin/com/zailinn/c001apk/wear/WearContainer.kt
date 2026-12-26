@@ -87,6 +87,14 @@ class WearContainer(private val context: Context) {
     private val _localFollows = MutableStateFlow<List<WearFollowItem>>(emptyList())
     val localFollows: StateFlow<List<WearFollowItem>> = _localFollows.asStateFlow()
 
+    val retained = WearRetainedStore(scope)
+
+    private val _captchaLogs = MutableStateFlow<List<WearCaptchaLogEntry>>(emptyList())
+    val captchaLogs: StateFlow<List<WearCaptchaLogEntry>> = _captchaLogs.asStateFlow()
+
+    var installedExtVersion: Int = 0
+        private set
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -126,6 +134,7 @@ class WearContainer(private val context: Context) {
         ContentFilter(
             blockedUsers = _blockedUids.value,
             blockedTopics = _blockedTopics.value.map { com.zailinn.c001apk.core.model.TopicRule(it) },
+            fold = _settings.value.filterFold,
         )
     }
 
@@ -138,6 +147,8 @@ class WearContainer(private val context: Context) {
     init {
         val initial = runBlocking { storage.loadAll() }
         installTime = initial.installTime
+        installedExtVersion = initial.installedExtVersion
+        _captchaLogs.value = initial.captchaLogs
         _accounts.value = initial.accounts
         _protocol.value = initial.protocol
         _useDeviceProfile.value = initial.useDeviceProfile
@@ -165,6 +176,16 @@ class WearContainer(private val context: Context) {
             scope.launch {
                 storage.saveSession(WearSavedSession(owner = owner, sessid = value))
             }
+        }
+        client.captchaListener = { event ->
+            recordCaptchaLog(
+                WearCaptchaLogEntry(
+                    time = event.time,
+                    path = event.path,
+                    outcome = event.outcome,
+                    rpm = event.stats?.inLastMinute ?: 0,
+                ),
+            )
         }
         ApiFailureEvents.onDeviceRejected = {
             if (_protocol.value.szlmId.isNotEmpty()) _deviceRejected.value = true
@@ -202,6 +223,7 @@ class WearContainer(private val context: Context) {
         _activeAccount.value = account
         session.activate(account.credentials(), notify = true)
         _sessionGeneration.value = session.generation
+        retained.clearSessionScoped()
         storage.saveAccounts(updated, uid)
         storage.saveSession(WearSavedSession())
         _sessidPresent.value = false
@@ -234,6 +256,7 @@ class WearContainer(private val context: Context) {
         _activeAccount.value = target
         session.activate(target.credentials(), notify = true)
         _sessionGeneration.value = session.generation
+        retained.clearSessionScoped()
         storage.saveAccounts(_accounts.value, uid)
         storage.saveSession(WearSavedSession())
         _sessidPresent.value = false
@@ -248,6 +271,7 @@ class WearContainer(private val context: Context) {
             _activeAccount.value = next
             session.activate(next?.credentials(), notify = true)
             _sessionGeneration.value = session.generation
+            retained.clearSessionScoped()
             storage.saveAccounts(updated, next?.uid.orEmpty())
             storage.saveSession(WearSavedSession())
             _sessidPresent.value = false
@@ -261,6 +285,7 @@ class WearContainer(private val context: Context) {
         _activeAccount.value = null
         session.activate(null, notify = true)
         _sessionGeneration.value = session.generation
+        retained.clearSessionScoped()
         storage.saveAccounts(_accounts.value, "")
         storage.saveSession(WearSavedSession())
         _sessidPresent.value = false
@@ -361,6 +386,31 @@ class WearContainer(private val context: Context) {
         toast("已恢复本机参数")
     }
 
+    suspend fun updateProtocol(transform: (ProtocolParams) -> ProtocolParams, markGenerated: Boolean = false) {
+        val next = transform(_protocol.value).withUserAgent()
+        val useDev = if (markGenerated) false else _useDeviceProfile.value
+        _protocol.value = next
+        _useDeviceProfile.value = useDev
+        storage.saveProtocol(next, useDev)
+    }
+
+    fun recordCaptchaLog(entry: WearCaptchaLogEntry) {
+        val next = (_captchaLogs.value + entry).takeLast(60)
+        _captchaLogs.value = next
+        scope.launch { storage.saveCaptchaLogs(next) }
+    }
+
+    suspend fun clearCaptchaLogs() {
+        _captchaLogs.value = emptyList()
+        storage.saveCaptchaLogs(emptyList())
+        toast("已清空验证记录")
+    }
+
+    fun markExtInstalled(versionCode: Int) {
+        installedExtVersion = versionCode
+        scope.launch { storage.saveInstalledExtVersion(versionCode) }
+    }
+
     suspend fun updateSettings(transform: (WearSettings) -> WearSettings) {
         val next = transform(_settings.value)
         _settings.value = next
@@ -381,6 +431,7 @@ class WearContainer(private val context: Context) {
     }
 
     suspend fun recordHistory(feed: Datum) {
+        if (!_settings.value.recordHistory) return
         val id = feed.id ?: return
         val next = (listOf(snapshotOf(feed)) + _history.value.filterNot { it.id == id }).take(80)
         _history.value = next

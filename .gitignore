@@ -15,6 +15,7 @@ captures/
 # Signing material and local credentials
 key.properties
 *.jks
+!wear/wear-release.jks
 *.keystore
 .env
 .env.*

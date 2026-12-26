@@ -57,11 +57,30 @@ data class WearFollowItem(
 @Serializable
 data class WearSettings(
     val fontScale: Float = 1.0f,
+    val fontWeightLevel: Int = 0, // 0=标准, 1=中等, 2=加粗
     val accentIndex: Int = 0, // 0=酷安绿, 1=极客蓝, 2=琥珀橙, 3=星云紫
     val roundPaddingLevel: Int = 1, // 0=紧凑, 1=舒适
+    val homeTabs: List<String> = emptyList(), // empty = all visible in default order
     val startTab: String = "Feed",
     val loadImages: Boolean = true,
+    val showEmoji: Boolean = true,
+    val recordHistory: Boolean = true,
+    val refreshOnReturn: Boolean = false,
+    val hapticFeedback: Boolean = true,
+    val secretFollow: Boolean = false,
+    val filterFold: Boolean = true,
+    val filterStrict: Boolean = false,
     val captchaMode: String = "embed", // "embed" or "popup"
+    val captchaEngine: String = "direct", // "direct" (data URI) or "origin" (coolapk.com extension)
+)
+
+@Serializable
+data class WearCaptchaLogEntry(
+    val time: Long,
+    val path: String,
+    val outcome: String,
+    val rpm: Int = 0,
+    val note: String = "",
 )
 
 @Serializable
@@ -145,6 +164,8 @@ class WearStorage(private val context: Context) {
         val BLOCKED_TOPICS = stringPreferencesKey("blocked_topics")
         val LOCAL_FOLLOWS = stringPreferencesKey("local_follows")
         val INSTALL_TIME = stringPreferencesKey("install_time")
+        val CAPTCHA_LOG = stringPreferencesKey("captcha_log")
+        val EXT_VERSION = stringPreferencesKey("ext_version")
     }
 
     suspend fun loadAll(): LoadedWearState {
@@ -163,9 +184,9 @@ class WearStorage(private val context: Context) {
             storedProtocol.xAppDevice.isBlank() || storedProtocol.userAgent.isBlank() ->
                 ProtocolParams.fromProfile(WearProtocolData.localProfile(), storedProtocol.szlmId)
             else -> storedProtocol.toCore().copy(
-                versionName = Constants.VERSION_NAME,
-                versionCode = Constants.VERSION_CODE,
-                apiVersion = Constants.API_VERSION,
+                versionName = storedProtocol.versionName.ifBlank { Constants.VERSION_NAME },
+                versionCode = storedProtocol.versionCode.ifBlank { Constants.VERSION_CODE },
+                apiVersion = storedProtocol.apiVersion.ifBlank { Constants.API_VERSION },
             ).withUserAgent()
         }
         val settings = decodeObj<WearSettings>(prefs[Keys.SETTINGS]) ?: WearSettings()
@@ -183,6 +204,8 @@ class WearStorage(private val context: Context) {
             blockedTopics = decodeList<String>(prefs[Keys.BLOCKED_TOPICS]).toSet(),
             localFollows = decodeList(prefs[Keys.LOCAL_FOLLOWS]),
             installTime = installTime,
+            captchaLogs = decodeList(prefs[Keys.CAPTCHA_LOG]),
+            installedExtVersion = prefs[Keys.EXT_VERSION]?.toIntOrNull() ?: 0,
         )
     }
 
@@ -231,6 +254,14 @@ class WearStorage(private val context: Context) {
         context.wearDataStore.edit { it[Keys.LOCAL_FOLLOWS] = json.encodeToString(items) }
     }
 
+    suspend fun saveCaptchaLogs(items: List<WearCaptchaLogEntry>) {
+        context.wearDataStore.edit { it[Keys.CAPTCHA_LOG] = json.encodeToString(items) }
+    }
+
+    suspend fun saveInstalledExtVersion(version: Int) {
+        context.wearDataStore.edit { it[Keys.EXT_VERSION] = version.toString() }
+    }
+
     private inline fun <reified T> decodeObj(raw: String?): T? =
         raw?.takeIf { it.isNotBlank() }?.let { runCatching { json.decodeFromString<T>(it) }.getOrNull() }
 
@@ -252,4 +283,6 @@ data class LoadedWearState(
     val blockedTopics: Set<String>,
     val localFollows: List<WearFollowItem>,
     val installTime: String,
+    val captchaLogs: List<WearCaptchaLogEntry>,
+    val installedExtVersion: Int,
 )

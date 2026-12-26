@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -92,13 +93,23 @@ fun WearFeedDetailScreen(
     val settings by container.settings.collectAsState()
     val favorites by container.favorites.collectAsState()
     val activeAccount by container.activeAccount.collectAsState()
-    val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
+    val listState = remember(feedId) { container.retained.listState("scroll_feed_$feedId") }
 
-    var feedResult by remember(feedId) { mutableStateOf<LoadResult<Datum>>(LoadResult.Loading) }
-    var articles by remember(feedId) { mutableStateOf<List<FeedArticle>>(emptyList()) }
+    var feedResult by remember(feedId) {
+        val cached = container.retained.getDetail("feed_$feedId")
+        mutableStateOf<LoadResult<Datum>>(if (cached != null) LoadResult.Success(cached) else LoadResult.Loading)
+    }
+    var articles by remember(feedId) {
+        val cached = container.retained.getDetail("feed_$feedId")
+        mutableStateOf(cached?.let { runCatching { FeedArticle.parse(it) }.getOrDefault(emptyList()) }.orEmpty())
+    }
     var detailNotice by remember(feedId) { mutableStateOf("") }
-    var topReply by remember(feedId) { mutableStateOf<Datum?>(null) }
-    var replyMe by remember(feedId) { mutableStateOf<Datum?>(null) }
+    var topReply by remember(feedId) {
+        mutableStateOf(container.retained.getDetail("feed_$feedId")?.list("topReplyRows")?.firstOrNull())
+    }
+    var replyMe by remember(feedId) {
+        mutableStateOf(container.retained.getDetail("feed_$feedId")?.list("replyMeRows")?.firstOrNull())
+    }
     var scrolledToReplies by remember(feedId) { mutableStateOf(false) }
 
     var replySort by remember(feedId) { mutableStateOf(WearReplySort.HotNoCaptcha) }
@@ -106,10 +117,10 @@ fun WearFeedDetailScreen(
     var repliesNotice by remember(feedId) { mutableStateOf("") }
     var verifying by remember(feedId) { mutableStateOf(false) }
 
-    // IMPORTANT: Keep ONE WearPagedState per feedId so flipping replySort after unlocking
-    // CAPTCHA never discards the freshly unlocked reply page!
+    // IMPORTANT: Keep ONE retained WearPagedState per feedId so flipping replySort after unlocking
+    // CAPTCHA or returning from an image/user/subreply NEVER discards loaded replies or scroll!
     val replyState = remember(feedId) {
-        WearPagedState(scope) { page ->
+        container.retained.paged("replies_$feedId") { page ->
             val currentSort = replySort
             if (currentSort == WearReplySort.HotNoCaptcha) {
                 val res = container.repository.hotReplies(feedId, page)
@@ -118,7 +129,7 @@ fun WearFeedDetailScreen(
                         val web = container.repository.webReplies(feedId)
                         if (web is LoadResult.Success) {
                             replySource = ReplySource.Web
-                            return@WearPagedState web
+                            return@paged web
                         }
                     }
                     replySource = ReplySource.Hot
@@ -149,6 +160,7 @@ fun WearFeedDetailScreen(
             val res = container.repository.feedDetail(feedId, verify = false, allowListCopy = true)
             feedResult = res
             if (res is LoadResult.Success) {
+                container.retained.putDetail("feed_$feedId", res.value)
                 articles = runCatching { FeedArticle.parse(res.value) }.getOrDefault(emptyList())
                 topReply = res.value.list("topReplyRows").firstOrNull()
                 replyMe = res.value.list("replyMeRows").firstOrNull()
@@ -214,7 +226,7 @@ fun WearFeedDetailScreen(
     }
 
     LaunchedEffect(feedId) {
-        loadDetail()
+        if (feedResult !is LoadResult.Success) loadDetail()
         replyState.ensureStarted()
     }
     LaunchedEffect(feedResult, scrollToReplies) {
@@ -595,7 +607,7 @@ fun WearFeedDetailScreen(
             item(key = "reply-err") { WearErrorCard(replyErr) { replyState.refresh() } }
         }
 
-        items(items = replyState.items, key = { "r_${it.id ?: it.hashCode()}" }) { reply ->
+        itemsIndexed(items = replyState.items, key = { idx, it -> "r_${idx}_${it.id ?: ""}" }) { _, reply ->
             val isReplyMine = myUid != null && myUid == reply.uid
             WearReplyCard(
                 reply = reply,
@@ -882,7 +894,7 @@ fun WearSubReplyScreen(
                 }
             }
         }
-        items(items = state.items, key = { "sr_${it.id ?: it.hashCode()}" }) { sub ->
+        itemsIndexed(items = state.items, key = { idx, it -> "sr_${idx}_${it.id ?: ""}" }) { _, sub ->
             val canDel = myUid != null && myUid == sub.uid
             WearCard {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -928,15 +940,25 @@ fun WearUserScreen(
     val settings by container.settings.collectAsState()
     val blocked by container.blockedUids.collectAsState()
     val follows by container.localFollows.collectAsState()
-    var space by remember(uid) { mutableStateOf<LoadResult<Datum>>(LoadResult.Loading) }
-    val feeds = remember(uid) { WearPagedState(scope) { page -> container.repository.userFeed(uid, page) } }
+    val listState = remember(uid) { container.retained.listState("scroll_user_$uid") }
+    var space by remember(uid) {
+        val cached = container.retained.getDetail("user_$uid")
+        mutableStateOf<LoadResult<Datum>>(if (cached != null) LoadResult.Success(cached) else LoadResult.Loading)
+    }
+    val feeds = remember(uid) { container.retained.paged("user_feeds_$uid") { page -> container.repository.userFeed(uid, page) } }
 
     LaunchedEffect(uid) {
-        space = container.repository.userSpace(uid)
+        if (space !is LoadResult.Success) {
+            val res = container.repository.userSpace(uid)
+            space = res
+            if (res is LoadResult.Success) container.retained.putDetail("user_$uid", res.value)
+        }
         feeds.ensureStarted()
     }
 
-    WearListScaffold(topPadding = 34.dp) {
+    WearAutoLoadMore(listState, feeds.items.size, !feeds.loading && !feeds.loadingMore && !feeds.ended) { feeds.loadMore() }
+
+    WearListScaffold(state = listState, topPadding = 34.dp) {
         when (val s = space) {
             LoadResult.Loading -> item(key = "u-loading") { WearLoadingRow("加载主页…") }
             is LoadResult.Error -> item(key = "u-err") { WearErrorCard(s.message) { scope.launch { space = container.repository.userSpace(uid) } } }
@@ -1006,8 +1028,8 @@ fun WearUserScreen(
             }
         }
         item(key = "u-label") { WearSectionLabel("Ta 的动态") }
-        items(items = feeds.items, key = { "uf_${it.id ?: it.hashCode()}" }) { feed ->
-            val id = feed.id ?: return@items
+        itemsIndexed(items = feeds.items, key = { idx, it -> "uf_${idx}_${it.id ?: ""}" }) { _, feed ->
+            val id = feed.id ?: return@itemsIndexed
             WearFeedCard(feed, settings.loadImages, { onOpenFeed(id, false) }, { onOpenFeed(id, true) }, {}, {}, onOpenImage)
         }
         item(key = "u-footer") { WearLoadMoreButton(feeds.loadingMore, feeds.ended, feeds.items.isNotEmpty()) { feeds.loadMore() } }
@@ -1100,8 +1122,8 @@ fun WearTopicScreen(
                 }
             }
         }
-        items(items = feeds.items, key = { "tf_${it.id ?: it.hashCode()}" }) { feed ->
-            val fid = feed.id ?: return@items
+        itemsIndexed(items = feeds.items, key = { idx, it -> "tf_${idx}_${it.id ?: ""}" }) { _, feed ->
+            val fid = feed.id ?: return@itemsIndexed
             WearFeedCard(feed, settings.loadImages, { onOpenFeed(fid, false) }, { onOpenFeed(fid, true) }, {}, { feed.uid?.let(onOpenUser) }, onOpenImage)
         }
         item(key = "tf-footer") { WearLoadMoreButton(feeds.loadingMore, feeds.ended, feeds.items.isNotEmpty()) { feeds.loadMore() } }
@@ -1144,7 +1166,7 @@ fun WearAppDetailScreen(container: WearContainer, appId: String) {
     }
 }
 
-/** Generic upstream `/v6/page/dataList` screen with sortSelectCard support. */
+/** Generic upstream `/v6/page/dataList` screen with sortSelectCard support and retained scroll state. */
 @Composable
 fun WearDataListScreen(
     container: WearContainer,
@@ -1157,19 +1179,21 @@ fun WearDataListScreen(
     onOpenLink: (String, String?) -> Unit,
     onOpenImage: (List<String>, Int) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val settings by container.settings.collectAsState()
-    val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
     var currentUrl by remember(url) { mutableStateOf(url) }
-    var sorts by remember(url) { mutableStateOf<List<Datum>>(emptyList()) }
+    var sorts by remember(url) { mutableStateOf(container.retained.getCategories("dlsorts_$url")) }
+    val listState = remember(currentUrl) { container.retained.listState("scroll_dl_$currentUrl") }
 
     val state = remember(currentUrl) {
-        WearPagedState(scope) { page ->
+        container.retained.paged("dl_$currentUrl") { page ->
             val res = container.repository.dataList(currentUrl, title, page, includeConfigCard = true)
             if (res is LoadResult.Success && page.page == 1) {
                 res.value.firstOrNull { it.entityTemplate == "sortSelectCard" }?.let { card ->
                     val opts = card.entities.filter { !it.title.isNullOrBlank() && !it.url.isNullOrBlank() }
-                    if (opts.isNotEmpty() && sorts.isEmpty()) sorts = opts
+                    if (opts.isNotEmpty()) {
+                        sorts = opts
+                        container.retained.putCategories("dlsorts_$url", opts)
+                    }
                 }
                 LoadResult.Success(res.value.filterNot { it.entityTemplate == "configCard" || it.entityTemplate == "sortSelectCard" })
             } else {
@@ -1196,7 +1220,7 @@ fun WearDataListScreen(
         }
         if (state.loading && state.items.isEmpty()) item { WearLoadingRow() }
         state.error?.takeIf { state.items.isEmpty() }?.let { item { WearErrorCard(it) { state.refresh() } } }
-        items(items = state.items, key = { "dl_${it.entityType}_${it.id ?: it.entityId ?: it.hashCode()}" }) { item ->
+        itemsIndexed(items = state.items, key = { idx, it -> "dl_${idx}_${it.entityType}_${it.id ?: it.entityId ?: ""}" }) { _, item ->
             WearEntityRow(item, settings.loadImages, { onOpenFeed(it, false) }, { onOpenFeed(it, true) }, {}, onOpenUser, onOpenTopic, onOpenApp, onOpenLink, onOpenImage)
         }
         if (!state.loading && state.error == null && state.items.isEmpty()) item { WearEmptyCard("暂无内容") }
@@ -1204,7 +1228,7 @@ fun WearDataListScreen(
     }
 }
 
-/** Generic upstream user/collection list screen (FOLLOW, FAN, LIKE, REPLY, COLLECTION_ITEM). */
+/** Generic upstream user/collection list screen (FOLLOW, FAN, LIKE, REPLY, COLLECTION_ITEM) with retained scroll state. */
 @Composable
 fun WearUserListScreen(
     container: WearContainer,
@@ -1219,9 +1243,7 @@ fun WearUserListScreen(
     onOpenLink: (String, String?) -> Unit,
     onOpenImage: (List<String>, Int) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val settings by container.settings.collectAsState()
-    val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
     val url = when (type) {
         "FEED" -> "/v6/user/feedList"
         "FOLLOW", "USER_FOLLOW" -> "/v6/user/followList"
@@ -1232,9 +1254,11 @@ fun WearUserListScreen(
         "REPLYME" -> "/v6/user/replyToMeList"
         else -> "/v6/collection/itemList"
     }
+    val cacheKey = "ul_${type}_${uid.orEmpty()}_${id.orEmpty()}"
+    val listState = remember(cacheKey) { container.retained.listState("scroll_$cacheKey") }
 
-    val state = remember(type, uid, id) {
-        WearPagedState(scope) { page ->
+    val state = remember(cacheKey) {
+        container.retained.paged(cacheKey) { page ->
             container.repository.dataListFromUrl(
                 url,
                 buildList {
@@ -1249,7 +1273,7 @@ fun WearUserListScreen(
             )
         }
     }
-    LaunchedEffect(type, uid, id) { state.ensureStarted() }
+    LaunchedEffect(cacheKey) { state.ensureStarted() }
 
     WearAutoLoadMore(listState, state.items.size, !state.loading && !state.loadingMore && !state.ended) { state.loadMore() }
 
@@ -1257,7 +1281,7 @@ fun WearUserListScreen(
         if (title.isNotBlank()) item(key = "ul-title") { WearSectionLabel(title) }
         if (state.loading && state.items.isEmpty()) item { WearLoadingRow() }
         state.error?.takeIf { state.items.isEmpty() }?.let { item { WearErrorCard(it) { state.refresh() } } }
-        items(items = state.items, key = { "ul_${type}_${it.id ?: it.entityId ?: it.hashCode()}" }) { item ->
+        itemsIndexed(items = state.items, key = { idx, it -> "ul_${idx}_${type}_${it.id ?: it.entityId ?: ""}" }) { _, item ->
             WearEntityRow(item, settings.loadImages, { onOpenFeed(it, false) }, { onOpenFeed(it, true) }, {}, onOpenUser, onOpenTopic, onOpenApp, onOpenLink, onOpenImage)
         }
         if (!state.loading && state.error == null && state.items.isEmpty()) item { WearEmptyCard("暂无内容") }

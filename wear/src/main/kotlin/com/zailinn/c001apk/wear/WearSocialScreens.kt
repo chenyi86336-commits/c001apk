@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.FilledTonalButton
@@ -96,6 +98,7 @@ fun WearMineScreen(
     onOpenLocalList: (String) -> Unit,
     onOpenCollections: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit = {},
 ) {
     val account by container.activeAccount.collectAsState()
     var counts by remember(account?.uid) { mutableStateOf<List<Int>>(List(5) { 0 }) }
@@ -174,6 +177,7 @@ fun WearMineScreen(
         }
 
         item(key = "short-head") { WearSectionLabel("收藏与工具") }
+        item(key = "s-search") { WearNavRow("搜索酷安", Icons.Rounded.Search, onClick = onOpenSearch) }
         item(key = "s-fav") { WearNavRow("本地收藏", Icons.Rounded.Bookmark) { onOpenLocalList("fav") } }
         if (account != null) {
             item(key = "s-col") { WearNavRow("云端收藏夹", Icons.Rounded.CollectionsBookmark) { onOpenCollections() } }
@@ -229,7 +233,7 @@ fun WearNotificationsScreen(
     onOpenChat: (ukey: String, uid: String, username: String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
+    val listState = remember(type) { container.retained.listState("scroll_notif_$type") }
     val (title, url) = when (type) {
         "AT" -> "@我的动态" to "/v6/notification/atMeList"
         "COMMENT" -> "@我的评论" to "/v6/notification/atCommentMeList"
@@ -237,7 +241,7 @@ fun WearNotificationsScreen(
         "FOLLOW" -> "好友关注" to "/v6/notification/contactsFollowList"
         else -> "私信会话" to "/v6/message/list"
     }
-    val state = remember(type) { WearPagedState(scope) { page -> container.repository.notifications(url, page) } }
+    val state = remember(type) { container.retained.paged("notif_$type") { page -> container.repository.notifications(url, page) } }
     LaunchedEffect(type) { state.ensureStarted() }
     WearAutoLoadMore(listState, state.items.size, !state.loading && !state.loadingMore && !state.ended) { state.loadMore() }
 
@@ -250,7 +254,7 @@ fun WearNotificationsScreen(
         }
         if (state.loading && state.items.isEmpty()) item { WearLoadingRow() }
         state.error?.takeIf { state.items.isEmpty() }?.let { item { WearErrorCard(it) { state.refresh() } } }
-        items(items = state.items, key = { "nf_${type}_${it.id ?: it.string("ukey") ?: it.hashCode()}" }) { item ->
+        itemsIndexed(items = state.items, key = { idx, it -> "nf_${idx}_${type}_${it.id ?: it.string("ukey") ?: ""}" }) { _, item ->
             if (type == "MESSAGE") {
                 val ukey = item.string("ukey").orEmpty()
                 val uid = item.string("messageUid").orEmpty()
@@ -364,8 +368,9 @@ fun WearChatScreen(
     var input by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
 
+    val listState = remember(ukey) { container.retained.listState("scroll_chat_$ukey") }
     val state = remember(ukey) {
-        WearPagedState(scope) { page -> container.repository.messageList("/v6/message/chat", ukey = ukey, page = page) }
+        container.retained.paged("chat_$ukey") { page -> container.repository.messageList("/v6/message/chat", ukey = ukey, page = page) }
     }
     LaunchedEffect(ukey) { state.ensureStarted() }
 
@@ -384,7 +389,7 @@ fun WearChatScreen(
         }
     }
 
-    WearListScaffold(topPadding = 34.dp) {
+    WearListScaffold(state = listState, topPadding = 34.dp) {
         item(key = "c-head") { WearSectionLabel("私信 · $username") }
         item(key = "c-input") {
             WearCard {
@@ -413,7 +418,7 @@ fun WearChatScreen(
         }
         if (state.loading && state.items.isEmpty()) item { WearLoadingRow("加载消息…") }
         state.error?.takeIf { state.items.isEmpty() }?.let { item { WearErrorCard(it) { state.refresh() } } }
-        items(items = state.items.reversed(), key = { "msg_${it.id ?: it.hashCode()}" }) { msg ->
+        itemsIndexed(items = state.items.reversed(), key = { idx, it -> "msg_${idx}_${it.id ?: ""}" }) { _, msg ->
             val fromMe = msg.string("fromuid") == myUid
             val pic = normalizeImageUrl(msg.string("message_pic"))
             val text = wearPlainText(msg.message.orEmpty())
@@ -632,8 +637,8 @@ fun WearCollectionsScreen(
             is LoadResult.Error -> item { WearErrorCard(r.message) { reload() } }
             LoadResult.Empty -> item { WearEmptyCard("暂无收藏夹") }
             is LoadResult.Success -> {
-                items(items = r.value, key = { "col_${it.id ?: it.hashCode()}" }) { col ->
-                    val cid = col.id ?: return@items
+                itemsIndexed(items = r.value, key = { idx, it -> "col_${idx}_${it.id ?: ""}" }) { _, col ->
+                    val cid = col.id ?: return@itemsIndexed
                     val cTitle = col.title ?: "收藏夹"
                     val collected = col.int("isBeCollected") == 1
                     WearCard(onClick = {

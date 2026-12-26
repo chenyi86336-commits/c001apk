@@ -1,7 +1,6 @@
 package com.zailinn.c001apk.wear
 
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -36,7 +37,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,8 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
-import androidx.wear.compose.foundation.lazy.items
-import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
@@ -68,12 +67,27 @@ import kotlinx.serialization.json.JsonPrimitive
 
 enum class WearHomeTab(val label: String) {
     Feed("动态"),
-    Hot("热榜"),
-    Coolpic("酷图"),
+    Hot("热门"),
     Topic("话题"),
     Product("数码"),
-    Apps("应用"),
+    Coolpic("酷图"),
+    Apps("应用");
+
+    companion object {
+        fun visible(names: List<String>): List<WearHomeTab> =
+            names.mapNotNull { n -> entries.firstOrNull { it.name == n } }.distinct().ifEmpty { entries }
+
+        fun start(tabs: List<WearHomeTab>, name: String): WearHomeTab =
+            tabs.firstOrNull { it.name == name } ?: tabs.firstOrNull { it == Feed } ?: tabs.first()
+    }
 }
+
+private val coolpicModes = listOf(
+    "发现" to "discovery",
+    "精选" to "recommend",
+    "热门" to "hot",
+    "最新" to "newest",
+)
 
 private data class WearInstalledApp(
     val name: String,
@@ -104,42 +118,92 @@ fun WearHomeScreen(
     val activeAccount by container.activeAccount.collectAsState()
     val scope = rememberCoroutineScope()
 
-    val initialTab = remember {
-        WearHomeTab.entries.firstOrNull { it.name == settings.startTab } ?: WearHomeTab.Feed
-    }
-    var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
-    val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
-
-    // Standard paged feed tabs (matching upstream HomeScreen URLs + persisted installTime).
-    val feedStates = remember(generation) {
-        mapOf(
-            WearHomeTab.Feed to WearPagedState(scope) { page ->
-                container.repository.homeFeed(page, firstLaunch = 1, installTime = container.installTime)
-            },
-            WearHomeTab.Hot to WearPagedState(scope) { page ->
-                container.repository.dataList("/page?url=V9_HOME_TAB_RANKING", "热榜", page, hideFolded = true)
-            },
-            WearHomeTab.Coolpic to WearPagedState(scope) { page ->
-                container.repository.dataList("/page?url=V11_FIND_COOLPIC", "酷图", page, hideFolded = true)
-            },
-        )
+    val visibleTabs = remember(settings.homeTabs) { WearHomeTab.visible(settings.homeTabs) }
+    var selectedTab by remember(visibleTabs) {
+        val retainedName = container.retained.selectedHomeTab
+        val resolved = retainedName?.let { n -> visibleTabs.firstOrNull { it.name == n } }
+            ?: WearHomeTab.start(visibleTabs, settings.startTab)
+        mutableStateOf(resolved)
     }
 
-    // Topic & Product category tabs (matching upstream HomeTopicViewModel).
-    var topicCategories by remember(generation) { mutableStateOf<List<Datum>>(emptyList()) }
+    var coolpicModeIdx by remember { mutableIntStateOf(container.retained.selectedCoolpicMode.coerceIn(coolpicModes.indices)) }
+    val coolpicMode = coolpicModes[coolpicModeIdx].second
+
+    // Retained topic & product categories across navigation.
+    var topicCategories by remember(generation) { mutableStateOf(container.retained.getCategories("topic")) }
     var topicCatLoading by remember(generation) { mutableStateOf(false) }
     var topicCatError by remember(generation) { mutableStateOf<String?>(null) }
-    var selectedTopicIdx by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTopicIdx by remember(generation) { mutableIntStateOf(container.retained.selectedTopicIndex) }
 
-    var productCategories by remember(generation) { mutableStateOf<List<Datum>>(emptyList()) }
+    var productCategories by remember(generation) { mutableStateOf(container.retained.getCategories("product")) }
     var productCatLoading by remember(generation) { mutableStateOf(false) }
     var productCatError by remember(generation) { mutableStateOf<String?>(null) }
-    var selectedProductIdx by rememberSaveable { mutableIntStateOf(0) }
+    var selectedProductIdx by remember(generation) { mutableIntStateOf(container.retained.selectedProductIndex) }
 
-    // Installed watch apps + update check (matching upstream AppListContent).
-    var installedApps by remember { mutableStateOf<List<WearInstalledApp>>(emptyList()) }
+    @Suppress("UNCHECKED_CAST")
+    var installedApps by remember { mutableStateOf(container.retained.installedAppsCache as? List<WearInstalledApp> ?: emptyList()) }
     var appsLoading by remember { mutableStateOf(false) }
-    var appUpdates by remember { mutableStateOf<LoadResult<List<Datum>>?>(null) }
+    var appUpdates by remember { mutableStateOf(container.retained.appUpdatesCache) }
+
+    val activeTopicCat = topicCategories.getOrNull(selectedTopicIdx.coerceIn(0, (topicCategories.size - 1).coerceAtLeast(0)))
+    val activeProductCat = productCategories.getOrNull(selectedProductIdx.coerceIn(0, (productCategories.size - 1).coerceAtLeast(0)))
+
+    // Retained WearPagedState per tab/category/generation so returning from a post NEVER reloads!
+    val feedState = remember(generation) {
+        container.retained.paged("home_Feed_$generation") { page ->
+            container.repository.homeFeed(page, firstLaunch = 1, installTime = container.installTime)
+        }
+    }
+    val hotState = remember(generation) {
+        container.retained.paged("home_Hot_$generation") { page ->
+            container.repository.dataList("/page?url=V9_HOME_TAB_RANKING", "热榜", page, hideFolded = true)
+        }
+    }
+    val coolpicState = remember(generation, coolpicMode) {
+        container.retained.paged("home_Coolpic_${coolpicMode}_$generation") { page ->
+            if (coolpicMode == "discovery") {
+                val res = container.repository.dataList("/page?url=V11_FIND_COOLPIC", "酷图", page, hideFolded = true)
+                // If Coolapk discovery template is empty or unsupported, fall back seamlessly to picture/list.
+                if (page.page == 1 && (res is LoadResult.Empty || (res is LoadResult.Success && res.value.isEmpty()))) {
+                    container.repository.coolPic("全部", "recommend", page)
+                } else res
+            } else {
+                container.repository.coolPic("全部", coolpicMode, page)
+            }
+        }
+    }
+    val topicFeedState = remember(generation, activeTopicCat?.url) {
+        val u = activeTopicCat?.url.orEmpty()
+        val t = activeTopicCat?.title.orEmpty()
+        container.retained.paged("home_Topic_${u}_$generation") { page ->
+            if (u.isBlank()) LoadResult.Empty else container.repository.dataList(u, t, page, includeConfigCard = true)
+        }
+    }
+    val productFeedState = remember(generation, activeProductCat?.url) {
+        val u = activeProductCat?.url.orEmpty()
+        val t = activeProductCat?.title.orEmpty()
+        container.retained.paged("home_Product_${u}_$generation") { page ->
+            if (u.isBlank()) LoadResult.Empty else container.repository.dataList(u, t, page, includeConfigCard = true)
+        }
+    }
+
+    val activePaged = when (selectedTab) {
+        WearHomeTab.Feed -> feedState
+        WearHomeTab.Hot -> hotState
+        WearHomeTab.Coolpic -> coolpicState
+        WearHomeTab.Topic -> topicFeedState
+        WearHomeTab.Product -> productFeedState
+        WearHomeTab.Apps -> null
+    }
+
+    // Separate retained scroll state per tab/category so exact position is restored on back navigation!
+    val listStateKey = when (selectedTab) {
+        WearHomeTab.Coolpic -> "scroll_home_Coolpic_$coolpicMode"
+        WearHomeTab.Topic -> "scroll_home_Topic_${activeTopicCat?.url.orEmpty()}"
+        WearHomeTab.Product -> "scroll_home_Product_${activeProductCat?.url.orEmpty()}"
+        else -> "scroll_home_${selectedTab.name}"
+    }
+    val listState = remember(listStateKey) { container.retained.listState(listStateKey) }
 
     suspend fun loadTopicCategories() {
         topicCatLoading = true
@@ -148,7 +212,11 @@ fun WearHomeScreen(
             is LoadResult.Success -> {
                 val cats = res.value.firstOrNull()?.entities.orEmpty().ifEmpty { res.value.filter { !it.url.isNullOrBlank() } }
                 topicCategories = cats
-                if (cats.size > 1 && selectedTopicIdx == 0) selectedTopicIdx = 1
+                container.retained.putCategories("topic", cats)
+                if (cats.size > 1 && selectedTopicIdx == 0) {
+                    selectedTopicIdx = 1
+                    container.retained.selectedTopicIndex = 1
+                }
             }
             is LoadResult.Error -> topicCatError = res.message
             LoadResult.Empty -> topicCategories = emptyList()
@@ -162,7 +230,9 @@ fun WearHomeScreen(
         productCatError = null
         when (val res = container.repository.dataListFromUrl("/v6/product/categoryList")) {
             is LoadResult.Success -> {
-                productCategories = res.value.filter { !it.url.isNullOrBlank() || !it.title.isNullOrBlank() }
+                val cats = res.value.filter { !it.url.isNullOrBlank() || !it.title.isNullOrBlank() }
+                productCategories = cats
+                container.retained.putCategories("product", cats)
             }
             is LoadResult.Error -> productCatError = res.message
             LoadResult.Empty -> productCategories = emptyList()
@@ -174,7 +244,7 @@ fun WearHomeScreen(
     @Suppress("DEPRECATION")
     suspend fun loadInstalledApps() {
         appsLoading = true
-        installedApps = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             pm.getInstalledApplications(0)
                 .filter { it.flags and ApplicationInfo.FLAG_SYSTEM == 0 }
@@ -192,28 +262,17 @@ fun WearHomeScreen(
                 }
                 .sortedByDescending { it.updated }
         }
+        installedApps = loaded
+        container.retained.installedAppsCache = loaded
         appsLoading = false
     }
 
-    val activeTopicCat = topicCategories.getOrNull(selectedTopicIdx.coerceIn(0, (topicCategories.size - 1).coerceAtLeast(0)))
-    val topicFeedState = remember(generation, activeTopicCat?.url) {
-        WearPagedState(scope) { page ->
-            val u = activeTopicCat?.url.orEmpty()
-            if (u.isBlank()) LoadResult.Empty else container.repository.dataList(u, activeTopicCat?.title.orEmpty(), page, includeConfigCard = true)
-        }
-    }
-
-    val activeProductCat = productCategories.getOrNull(selectedProductIdx.coerceIn(0, (productCategories.size - 1).coerceAtLeast(0)))
-    val productFeedState = remember(generation, activeProductCat?.url) {
-        WearPagedState(scope) { page ->
-            val u = activeProductCat?.url.orEmpty()
-            if (u.isBlank()) LoadResult.Empty else container.repository.dataList(u, activeProductCat?.title.orEmpty(), page, includeConfigCard = true)
-        }
-    }
-
-    LaunchedEffect(selectedTab, generation) {
+    LaunchedEffect(selectedTab, generation, coolpicMode) {
+        container.retained.selectedHomeTab = selectedTab.name
         when (selectedTab) {
-            WearHomeTab.Feed, WearHomeTab.Hot, WearHomeTab.Coolpic -> feedStates.getValue(selectedTab).ensureStarted()
+            WearHomeTab.Feed -> feedState.ensureStarted()
+            WearHomeTab.Hot -> hotState.ensureStarted()
+            WearHomeTab.Coolpic -> coolpicState.ensureStarted()
             WearHomeTab.Topic -> if (topicCategories.isEmpty() && !topicCatLoading) loadTopicCategories()
             WearHomeTab.Product -> if (productCategories.isEmpty() && !productCatLoading) loadProductCategories()
             WearHomeTab.Apps -> if (installedApps.isEmpty() && !appsLoading) loadInstalledApps()
@@ -224,13 +283,6 @@ fun WearHomeScreen(
     }
     LaunchedEffect(selectedTab, activeProductCat?.url) {
         if (selectedTab == WearHomeTab.Product && activeProductCat?.url?.isNotBlank() == true) productFeedState.ensureStarted()
-    }
-
-    val activePaged = when (selectedTab) {
-        WearHomeTab.Feed, WearHomeTab.Hot, WearHomeTab.Coolpic -> feedStates.getValue(selectedTab)
-        WearHomeTab.Topic -> topicFeedState
-        WearHomeTab.Product -> productFeedState
-        WearHomeTab.Apps -> null
     }
 
     WearAutoLoadMore(
@@ -265,13 +317,36 @@ fun WearHomeScreen(
     }
 
     WearListScaffold(state = listState, topPadding = 34.dp) {
+        // Prominent full-width search pill matching upstream SearchPill so search is always unmistakable on round watches.
+        item(key = "header-search") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(onClick = onOpenSearch)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                Text(
+                    "搜索动态、应用、话题…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
         item(key = "header-actions") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                WearCircleAction(Icons.Rounded.Search, "搜索", onClick = onOpenSearch)
                 if (activeAccount != null) {
                     WearCircleAction(
                         Icons.Rounded.Add,
@@ -284,7 +359,7 @@ fun WearHomeScreen(
                 WearCircleAction(Icons.Rounded.Person, "我的", badgeCount = unread, onClick = onOpenMine)
                 WearCircleAction(Icons.Rounded.Refresh, "刷新") {
                     when (selectedTab) {
-                        WearHomeTab.Apps -> scope.launch { loadInstalledApps(); appUpdates = null }
+                        WearHomeTab.Apps -> scope.launch { loadInstalledApps(); appUpdates = null; container.retained.appUpdatesCache = null }
                         WearHomeTab.Topic -> if (topicCategories.isEmpty()) scope.launch { loadTopicCategories() } else topicFeedState.refresh()
                         WearHomeTab.Product -> if (productCategories.isEmpty()) scope.launch { loadProductCategories() } else productFeedState.refresh()
                         else -> activePaged?.refresh()
@@ -302,12 +377,14 @@ fun WearHomeScreen(
                     .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                WearHomeTab.entries.forEach { tab ->
+                visibleTabs.forEach { tab ->
                     WearPillChip(label = tab.label, selected = selectedTab == tab) {
                         if (selectedTab == tab) {
                             activePaged?.refresh()
+                            scope.launch { listState.scrollToItem(0) }
                         } else {
                             selectedTab = tab
+                            container.retained.selectedHomeTab = tab.name
                         }
                     }
                 }
@@ -323,7 +400,9 @@ fun WearHomeScreen(
                             appUpdates = LoadResult.Loading
                             scope.launch {
                                 val map = JsonObject(installedApps.associate { it.packageName to JsonPrimitive("0,${it.versionCode},0") })
-                                appUpdates = container.repository.appsUpdate(TokenUtils.base64NoPadding(map.toString()))
+                                val res = container.repository.appsUpdate(TokenUtils.base64NoPadding(map.toString()))
+                                appUpdates = res
+                                container.retained.appUpdatesCache = res
                             }
                         },
                         modifier = Modifier.fillMaxWidth().height(36.dp),
@@ -337,7 +416,10 @@ fun WearHomeScreen(
                     LoadResult.Empty -> item(key = "upd-empty") { WearEmptyCard("所有应用已是最新") }
                     is LoadResult.Success -> {
                         item(key = "upd-head") { WearSectionLabel("可更新 (${upd.value.size})") }
-                        items(items = upd.value, key = { "au_${it.id ?: it.hashCode()}" }) { appItem ->
+                        itemsIndexed(
+                            items = upd.value,
+                            key = { idx, it -> "au_${idx}_${it.id ?: it.entityId ?: ""}" },
+                        ) { _, appItem ->
                             WearEntityRow(appItem, settings.loadImages, { onOpenFeed(it, false) }, { onOpenFeed(it, true) }, {}, onOpenUser, onOpenTopic, onOpenApp, onOpenLink, onOpenImage)
                         }
                     }
@@ -347,7 +429,10 @@ fun WearHomeScreen(
                 if (appsLoading) {
                     item(key = "apps-load") { WearLoadingRow("读取应用列表…") }
                 } else {
-                    items(items = installedApps, key = { "inst_${it.packageName}" }) { app ->
+                    itemsIndexed(
+                        items = installedApps,
+                        key = { idx, it -> "inst_${idx}_${it.packageName}" },
+                    ) { _, app ->
                         WearCard {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (app.icon != null) {
@@ -365,6 +450,18 @@ fun WearHomeScreen(
                 }
             }
             else -> {
+                if (selectedTab == WearHomeTab.Coolpic) {
+                    item(key = "cp-modes") {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            coolpicModes.forEachIndexed { idx, (label, _) ->
+                                WearPillChip(label, selected = coolpicModeIdx == idx) {
+                                    coolpicModeIdx = idx
+                                    container.retained.selectedCoolpicMode = idx
+                                }
+                            }
+                        }
+                    }
+                }
                 if (selectedTab == WearHomeTab.Topic) {
                     if (topicCatLoading && topicCategories.isEmpty()) item(key = "tc-load") { WearLoadingRow("加载话题分类…") }
                     topicCatError?.let { err -> item(key = "tc-err") { WearErrorCard(err) { scope.launch { loadTopicCategories() } } } }
@@ -374,6 +471,7 @@ fun WearHomeScreen(
                                 topicCategories.forEachIndexed { idx, cat ->
                                     WearPillChip(cat.title.orEmpty().ifBlank { "分类" }, selected = idx == selectedTopicIdx) {
                                         selectedTopicIdx = idx
+                                        container.retained.selectedTopicIndex = idx
                                     }
                                 }
                             }
@@ -389,6 +487,7 @@ fun WearHomeScreen(
                                 productCategories.forEachIndexed { idx, cat ->
                                     WearPillChip(cat.title.orEmpty().ifBlank { "分类" }, selected = idx == selectedProductIdx) {
                                         selectedProductIdx = idx
+                                        container.retained.selectedProductIndex = idx
                                     }
                                 }
                             }
@@ -403,10 +502,10 @@ fun WearHomeScreen(
                 if (err != null && state.items.isEmpty()) {
                     item(key = "error") { WearErrorCard(err) { state.refresh() } }
                 }
-                items(
+                itemsIndexed(
                     items = state.items,
-                    key = { "${selectedTab.name}_${it.entityType}_${it.entityTemplate}_${it.id ?: it.entityId ?: it.hashCode()}" },
-                ) { item ->
+                    key = { idx, it -> "${selectedTab.name}_${idx}_${it.entityType}_${it.entityTemplate}_${it.id ?: it.entityId ?: ""}" },
+                ) { _, item ->
                     WearEntityRow(
                         item = item,
                         loadImages = settings.loadImages,
@@ -458,6 +557,36 @@ fun WearEntityRow(
                 onOpenImage = onOpenImage,
             )
         }
+        "picture" -> {
+            val pic = normalizeImageUrl(item.pic ?: item.string("url"))
+            val fid = item.string("feed_id") ?: extractCoolapkId(item.url, "/feed/")
+            WearCard(onClick = {
+                when {
+                    fid != null -> onOpenFeed(fid)
+                    pic != null -> onOpenImage(listOf(pic), 0)
+                }
+            }) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (pic != null && loadImages) {
+                        AsyncImage(
+                            model = pic,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(110.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onOpenImage(listOf(pic), 0) },
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Image, null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    item.title?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
         "feed_reply" -> {
             val feedId = item.string("feed_id") ?: extractCoolapkId(item.url, "/feed/")
             WearCard(onClick = { feedId?.let(onOpenFeed) }) {
@@ -505,7 +634,7 @@ fun WearEntityRow(
                 },
             )
         }
-        "apk" -> {
+        "apk", "game" -> {
             val id = item.id ?: return
             WearCompactEntityCard(
                 title = item.title ?: "应用",
@@ -589,7 +718,7 @@ fun WearEntityRow(
                     )
                 }
             }
-            "textCard", "messageCard", "refreshCard" -> {
+            "textCard", "messageCard", "refreshCard", "noMoreDataCard" -> {
                 val t = wearPlainText(item.description ?: item.title.orEmpty())
                 if (t.isNotBlank()) WearEmptyCard(t)
             }
@@ -607,6 +736,34 @@ fun WearEntityRow(
                             .clickable { onOpenImage(listOf(pic), 0) },
                     )
                 }
+            }
+            "productConfigList" -> {
+                val title = item.title?.takeIf { it.isNotBlank() } ?: "参数配置"
+                WearCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                        item.description?.takeIf { it.isNotBlank() }?.let {
+                            Text(wearPlainText(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+            else -> {
+                val fallbackText = wearPlainText(item.title ?: item.description.orEmpty())
+                if (fallbackText.isNotBlank()) {
+                    WearCompactEntityCard(
+                        title = fallbackText,
+                        subtitle = item.string("subTitle").orEmpty(),
+                        imageUrl = item.pic ?: item.logo,
+                        fallbackIcon = Icons.Rounded.Tag,
+                        onClick = { item.url?.takeIf { it.isNotBlank() }?.let { onOpenLink(it, fallbackText) } },
+                    )
+                }
+            }
+        }
+        else -> {
+            if (item.entityTemplate == "noMoreDataCard") {
+                WearEmptyCard(item.title.orEmpty().ifBlank { "没有更多了" })
             }
         }
     }

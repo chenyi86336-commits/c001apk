@@ -14,6 +14,8 @@ object WearRoutes {
     const val LOGIN = "login"
     const val COLLECTIONS = "collections"
     const val DEVICE_IDENTITY = "device_identity"
+    const val PROTOCOL_PARAMS = "protocol_params"
+    const val CAPTCHA_LOG = "captcha_log"
 
     fun feed(id: String, toReplies: Boolean = false) =
         "feed/${Uri.encode(id)}?replies=${if (toReplies) 1 else 0}"
