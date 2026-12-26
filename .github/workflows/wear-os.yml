@@ -1,0 +1,85 @@
+name: Wear OS APK (Galaxy Watch 7 ARMv7)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wear-os-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  build-wear:
+    name: Build 32-bit ARMv7 Wear OS Release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            gradle.properties
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          cmdline-tools-version: '16111833'
+          log-accepted-android-sdk-licenses: false
+          packages: 'platforms;android-37.2 build-tools;37.0.0'
+
+      - name: Validate CAPTCHA extension
+        run: |
+          node --check wear/src/main/assets/captcha_extension/captcha.js
+          python3 -m json.tool wear/src/main/assets/captcha_extension/manifest.json >/dev/null
+
+      - name: Build Wear OS release APK
+        run: ./gradlew --no-daemon :wear:assembleRelease --stacktrace --console=plain
+
+      - name: Verify APK ABI and bundled assets
+        run: |
+          set -euo pipefail
+          apk="wear/build/outputs/apk/release/wear-release.apk"
+          test -s "$apk"
+          mkdir -p dist
+          out="dist/c001apk-WearOS-GalaxyWatch7-ARMv7.apk"
+          cp "$apk" "$out"
+          sha256sum "$out" > dist/SHA256SUMS.txt
+          ls -lh dist/
+          python3 - <<'PYCHECK'
+          import zipfile
+          apk = "dist/c001apk-WearOS-GalaxyWatch7-ARMv7.apk"
+          with zipfile.ZipFile(apk) as z:
+              names = set(z.namelist())
+              required = [
+                  "assets/captcha_extension/manifest.json",
+                  "assets/captcha_extension/captcha.js",
+              ]
+              missing = [f for f in required if f not in names]
+              assert not missing, f"Missing assets: {missing}"
+              abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/") and len(n.split("/")) > 2})
+              assert abis == ["armeabi-v7a"], f"Expected armeabi-v7a only, got: {abis}"
+              print("PASS: Verified ABI =", abis, "and CAPTCHA extension assets")
+          PYCHECK
+
+      - name: Upload Wear OS APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: c001apk-WearOS-GalaxyWatch7-ARMv7
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

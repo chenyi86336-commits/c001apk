@@ -144,8 +144,8 @@ class CoolapkRepository(
         else -> throw ApiFailure.invalidResponse
     }
 
-    suspend fun feedReplies(id: String, listType: String, page: Page, fromFeedAuthor: Int = 0) = list {
-        client.get("$API2/v6/feed/replyList", replyQuery(id, listType, page, fromFeedAuthor))
+    suspend fun feedReplies(id: String, listType: String, page: Page, fromFeedAuthor: Int = 0, forceCaptcha: Boolean = false) = list {
+        client.get("$API2/v6/feed/replyList", replyQuery(id, listType, page, fromFeedAuthor), forceCaptcha = forceCaptcha)
     }
 
     private fun replyQuery(id: String, listType: String, page: Page, fromFeedAuthor: Int) = listOf(
@@ -233,8 +233,8 @@ class CoolapkRepository(
         }
 
     /** Sub-replies of a reply through the captcha prompt; the proof rides in the validate cookie. */
-    suspend fun subRepliesVerified(id: String, page: Page) = list {
-        client.get("$API/v6/feed/replyList", subReplyQuery(id, page))
+    suspend fun subRepliesVerified(id: String, page: Page, forceCaptcha: Boolean = false) = list {
+        client.get("$API/v6/feed/replyList", subReplyQuery(id, page), forceCaptcha = forceCaptcha)
     }
 
     suspend fun userFeed(uid: String, page: Page, includeTop: Boolean = true) = list {

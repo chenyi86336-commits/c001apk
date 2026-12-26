@@ -24,6 +24,9 @@ roborazzi = "1.76.0"
 androidxTest = "1.7.0"
 # Keep in step with SemanticSpec: the downloaded native libraries must match.
 onnxruntime = "1.26.0"
+wearCompose = "1.7.2"
+wearRemote = "1.2.0"
+geckoview = "159.0.20261022150525"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -52,6 +55,11 @@ androidx-datastore-preferences = { module = "androidx.datastore:datastore-prefer
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 androidx-browser = { module = "androidx.browser:browser", version.ref = "browser" }
+wear-compose-material3 = { module = "androidx.wear.compose:compose-material3", version.ref = "wearCompose" }
+wear-compose-foundation = { module = "androidx.wear.compose:compose-foundation", version.ref = "wearCompose" }
+wear-compose-navigation = { module = "androidx.wear.compose:compose-navigation", version.ref = "wearCompose" }
+wear-remote-interactions = { module = "androidx.wear:wear-remote-interactions", version.ref = "wearRemote" }
+geckoview-armv7 = { module = "org.mozilla.geckoview:geckoview-armeabi-v7a", version.ref = "geckoview" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 coil-gif = { module = "io.coil-kt.coil3:coil-gif", version.ref = "coil" }
